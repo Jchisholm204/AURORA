@@ -1,11 +1,11 @@
 #!/usr/bin/env zsh
 
-# Test Launcher: BlueField
+# Test Launcher: Slurm
 
 # Generic Front/Back-End SLURM Batch Launch Script
 # -> Launches the test and backend programs with srun and MPI
 
-function ath_launch_test_bf(){
+function ath_launch_test_slurm(){
     local ATH_JOB_NAME=$1
     local ATH_JOB_LOG_DIR=$2 
     local ATH_TEST_EXE=$3
@@ -25,10 +25,13 @@ function ath_launch_test_bf(){
     local ATH_BACKEND_NODES_ARR=(${(s:,:)ATH_BACKEND_NODES})
     local N_BACKEND_NODES=${#ATH_BACKEND_NODES_ARR}
 
+    # One task (server) per backend node
     srun --label \
         --export=ALL \
         --nodelist="${ATH_BACKEND_NODES}" \
         --nodes="${N_BACKEND_NODES}" \
+        --ntasks="${N_BACKEND_NODES}" \
+        --ntasks-per-node=1 \
         --job-name="${ATH_JOB_NAME}_backend" \
         ${=ATH_BACKEND_EXE} \
         > "${ATH_JOB_LOG_DIR}/${ATH_JOB_NAME}_backend.log" 2>&1 &
@@ -75,7 +78,7 @@ ATH_TEST_PROCS=$5
 ATH_BACKEND_EXE=$6
 ATH_BACKEND_NODES=$7
 
-ath_launch_test_bf \
+ath_launch_test_slurm \
     ${ATH_JOB_NAME} \
     ${ATH_JOB_LOG_DIR} \
     ${ATH_TEST_EXE} \
