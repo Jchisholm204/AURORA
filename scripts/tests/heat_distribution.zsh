@@ -43,12 +43,14 @@ function run_test_heat_distribution(){
 
     echo "Starting Heat Distribution Test:"
     echo "ITERATION=$ITERATION"
-    ${AURORA_SCRIPT_DIR}/launch/launch_test_none.zsh \
+    ath_launch_test \
         "${JOB_NAME}_p${PROCS}_i${ITERATION}_m${MEM_MB}" \
         "${LOG_DIR}" \
         "${BUILD_DIR}/tests/heatdis_original ${MEM_MB} useless_arg" \
         "${TEST_NODES}" \
         ${PROCS} \
+        "" \
+        "" \
 
     echo "Test Completed... Cleaning Environment.."
     cleanup_test_heat_distribution

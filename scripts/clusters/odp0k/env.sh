@@ -10,3 +10,4 @@ module use /global/modules/modfiles
 module purge
 module load mpi/openmpi-x86_64
 module load veloc
+module load DynamoRIO/11.92.2
