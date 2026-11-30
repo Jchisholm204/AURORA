@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Plots DynamoRIO page_timeline results from the CSVs written by collection/dynamorio_collect.py.
 
-For every run and rank, writes to <AURORA_LOG_DIR>/profile_plots/:
+For every benchmark, run and rank, writes to <AURORA_LOG_DIR>/profile_plots/<benchmark>/:
   <run>_rank<r>_heatmap.png   accesses per page (y) over time chunks (x)
   <run>_rank<r>_activity.png  accesses per time chunk
   <run>_rank<r>_reuse.png     cumulative fraction of accesses by reuse distance
-Plus one comparison plot per rank across runs: reuse_compare_rank<r>.png
+Plus one comparison plot per rank across the benchmark's runs: reuse_compare_rank<r>.png
+The benchmark is the first token of the run name (heatdis, lulesh, amg, minivite).
 """
 
 import os
@@ -96,39 +97,49 @@ def main():
         print(f"No CSVs at {CSV_DIR}; run collection/dynamorio_collect.py first",
               file=sys.stderr)
         return 1
-    os.makedirs(PLOT_DIR, exist_ok=True)
     pages, reuse_df, summary = load()
+    summary["benchmark"] = summary["run"].str.split("_").str[0]
+    pages["benchmark"] = pages["run"].str.split("_").str[0]
+    reuse_df["benchmark"] = reuse_df["run"].str.split("_").str[0]
 
-    for (run, rank), _ in summary.groupby(["run", "rank"]):
-        tag = f"{run}_rank{rank}"
-        p = pages[(pages["run"] == run) & (pages["rank"] == rank)]
-        r = reuse_df[(reuse_df["run"] == run) & (reuse_df["rank"] == rank)]
-        if p.empty:
-            continue
-        heatmap(p, f"{tag}: page accesses over time", os.path.join(PLOT_DIR, f"{tag}_heatmap.png"))
-        activity(p, f"{tag}: accesses per time chunk", os.path.join(PLOT_DIR, f"{tag}_activity.png"))
-        if not r.empty:
-            reuse(r, f"{tag}: reuse distance", os.path.join(PLOT_DIR, f"{tag}_reuse.png"))
+    for bench, bsummary in summary.groupby("benchmark"):
+        bench_dir = os.path.join(PLOT_DIR, bench)
+        os.makedirs(bench_dir, exist_ok=True)
+        bpages = pages[pages["benchmark"] == bench]
+        breuse = reuse_df[reuse_df["benchmark"] == bench]
 
-    for rank in sorted(summary["rank"].unique()):
-        fig, ax = plt.subplots(figsize=(8, 4.5))
-        for run in sorted(summary["run"].unique()):
-            r = reuse_df[(reuse_df["run"] == run) & (reuse_df["rank"] == rank)]
-            if r.empty:
+        for (run, rank), _ in bsummary.groupby(["run", "rank"]):
+            tag = f"{run}_rank{rank}"
+            p = bpages[(bpages["run"] == run) & (bpages["rank"] == rank)]
+            r = breuse[(breuse["run"] == run) & (breuse["rank"] == rank)]
+            if p.empty:
                 continue
-            cumulative = reuse_curve(r)
-            ax.step(cumulative.index, cumulative.values, where="post", marker="o", label=run)
-        ax.set_xlabel("log2(memory references since the page was last accessed)")
-        ax.set_ylabel("Cumulative fraction of re-accesses")
-        ax.set_title(f"Reuse distance by run, rank {rank}")
-        ax.set_ylim(0, 1.02)
-        ax.grid(alpha=0.3)
-        ax.legend(fontsize=7)
-        fig.tight_layout()
-        fig.savefig(os.path.join(PLOT_DIR, f"reuse_compare_rank{rank}.png"), dpi=120)
-        plt.close(fig)
+            heatmap(p, f"{tag}: page accesses over time",
+                    os.path.join(bench_dir, f"{tag}_heatmap.png"))
+            activity(p, f"{tag}: accesses per time chunk",
+                     os.path.join(bench_dir, f"{tag}_activity.png"))
+            if not r.empty:
+                reuse(r, f"{tag}: reuse distance", os.path.join(bench_dir, f"{tag}_reuse.png"))
 
-    print(f"Wrote plots to {PLOT_DIR}")
+        for rank in sorted(bsummary["rank"].unique()):
+            fig, ax = plt.subplots(figsize=(8, 4.5))
+            for run in sorted(bsummary["run"].unique()):
+                r = breuse[(breuse["run"] == run) & (breuse["rank"] == rank)]
+                if r.empty:
+                    continue
+                cumulative = reuse_curve(r)
+                ax.step(cumulative.index, cumulative.values, where="post", marker="o", label=run)
+            ax.set_xlabel("log2(memory references since the page was last accessed)")
+            ax.set_ylabel("Cumulative fraction of re-accesses")
+            ax.set_title(f"{bench}: reuse distance by run, rank {rank}")
+            ax.set_ylim(0, 1.02)
+            ax.grid(alpha=0.3)
+            ax.legend(fontsize=7)
+            fig.tight_layout()
+            fig.savefig(os.path.join(bench_dir, f"reuse_compare_rank{rank}.png"), dpi=120)
+            plt.close(fig)
+
+    print(f"Wrote plots to {PLOT_DIR}, one folder per benchmark")
     return 0
 
 
