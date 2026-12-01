@@ -1,29 +1,59 @@
-#!/usr/bin/env python3
-"""Plots DynamoRIO page_timeline results from the CSVs written by collection/dynamorio_collect.py.
-
-For every benchmark, run and rank, writes to <AURORA_LOG_DIR>/profile_plots/<benchmark>/:
-  <run>_rank<r>_heatmap.png   accesses per page (y) over time chunks (x)
-  <run>_rank<r>_activity.png  accesses per time chunk
-  <run>_rank<r>_reuse.png     cumulative fraction of accesses by reuse distance
-Plus one comparison plot per rank across the benchmark's runs: reuse_compare_rank<r>.png
-The benchmark is the first token of the run name (heatdis, lulesh, amg, minivite).
-"""
-
 import os
 import sys
 
 import matplotlib
+import numpy as np
+import pandas as pd
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
+import seaborn as sns  # noqa: E402
+from matplotlib.ticker import MaxNLocator  # noqa: E402
 
-LOG_DIR = os.environ.get("AURORA_LOG_DIR", os.path.join(os.getcwd(), "results/0.0.5"))
-CSV_DIR = os.path.join(LOG_DIR, "profile_csv")
-PLOT_DIR = os.path.join(LOG_DIR, "profile_plots")
+# ==========================================
+# CONFIGURATION - Adjust parameters here
+# ==========================================
+TESTS_VERSION = "0.0.5"
+RESULTS_DIR = f"./results/{TESTS_VERSION}"
+CSV_DIR = f"{RESULTS_DIR}/profile_csv"
+OUTPUT_DIR = f"{RESULTS_DIR}/profile_plots"
 
-HEATMAP_PAGE_BINS = 128
+# Show the title on every figure
+SHOW_TITLE = True
+
+HEATMAP_PAGE_BINS = 128   # Page bins on the heatmap y axis (pages ranked by address)
+HEATMAP_CMAP = "magma"
+
+# Working-set trend smoothing, in DR time chunks (1M memory references each)
+WORKING_SET_WINDOW = 21
+
+# VISUAL CONFIGURATION (Paper-Ready Sizing)
+FIG_SIZE = (8, 4)
+FIG_SIZE_LINE = (8, 5)
+FONT_SIZE_AXIS_LABELS = 16
+FONT_SIZE_TICKS = 14
+FONT_SIZE_TITLE = 16
+FONT_SIZE_LEGEND = 12
+DPI = 300
+# ==========================================
+
+
+def apply_publication_styles():
+    """Sets global matplotlib parameters for publication-ready legibility."""
+    plt.rcParams.update({
+        'font.size': FONT_SIZE_TICKS,
+        'axes.labelsize': FONT_SIZE_AXIS_LABELS,
+        'axes.titlesize': FONT_SIZE_TITLE,
+        'xtick.labelsize': FONT_SIZE_TICKS,
+        'ytick.labelsize': FONT_SIZE_TICKS,
+        'legend.fontsize': FONT_SIZE_LEGEND,
+        'figure.autolayout': False
+    })
+
+
+def set_title(ax, title):
+    if SHOW_TITLE:
+        ax.set_title(title, fontsize=FONT_SIZE_TITLE)
 
 
 def load():
@@ -39,56 +69,73 @@ def heatmap(df, title, path):
     page_index = {p: i for i, p in enumerate(pages)}
     n_bins = min(HEATMAP_PAGE_BINS, len(pages))
     bins = np.minimum((df["page"].map(page_index) * n_bins) // len(pages), n_bins - 1)
-    chunks = df["chunk"].max() + 1
+    chunks = int(df["chunk"].max()) + 1
     grid = np.zeros((n_bins, chunks))
     np.add.at(grid, (bins.astype(int), df["chunk"].astype(int)), df["accesses"].values)
 
-    fig, ax = plt.subplots(figsize=(10, 6))
-    image = ax.imshow(
-        np.log10(grid + 1), aspect="auto", origin="lower", cmap="viridis",
-        extent=[0, chunks, 0, n_bins],
-    )
-    ax.set_xlabel("Time chunk (memory references per chunk)")
-    ax.set_ylabel(f"Pages by address ({len(pages)} touched, {n_bins} bins)")
-    ax.set_title(title)
+    fig, ax = plt.subplots(figsize=FIG_SIZE, layout="constrained")
+    image = ax.imshow(np.log10(grid + 1), aspect="auto", origin="lower",
+                      cmap=HEATMAP_CMAP, interpolation=None)
+    ax.grid(False)
     cbar = fig.colorbar(image, ax=ax)
-    cbar.set_label("log10(accesses + 1)")
-    fig.tight_layout()
-    fig.savefig(path, dpi=120)
+    cbar.set_label("Accesses (log10)", fontsize=FONT_SIZE_AXIS_LABELS)
+    cbar.ax.yaxis.set_major_locator(MaxNLocator(nbins=6))
+    ax.set_xlabel("Time chunk (1M memory references)")
+    ax.set_ylabel(f"Page index ({len(pages)} pages)")
+    set_title(ax, title)
+    plt.savefig(path, dpi=DPI)
     plt.close(fig)
 
 
-def activity(df, title, path):
-    per_chunk = df.groupby("chunk")["accesses"].sum()
-    fig, ax = plt.subplots(figsize=(10, 4))
-    ax.plot(per_chunk.index, per_chunk.values, marker="o")
-    ax.set_xlabel("Time chunk")
-    ax.set_ylabel("Memory accesses")
-    ax.set_title(title)
-    ax.grid(alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(path, dpi=120)
+def working_set(df, title, path):
+    """Distinct pages touched per chunk, smoothed, as the working set over time."""
+    pages = df.groupby("chunk")["page"].nunique().sort_index()
+    smooth = pages.rolling(WORKING_SET_WINDOW, center=True, min_periods=1).mean()
+    fig, ax = plt.subplots(figsize=FIG_SIZE_LINE, layout="constrained")
+    ax.plot(smooth.index, smooth.values, linewidth=2, color="#333333")
+    ax.set_xlabel("Time chunk (1M memory references)")
+    ax.set_ylabel(f"Distinct pages ({WORKING_SET_WINDOW}-chunk mean)")
+    set_title(ax, title)
+    plt.savefig(path, dpi=DPI)
     plt.close(fig)
 
 
 def reuse_curve(df):
     """Fraction of reuses whose distance (in references) is at most 2^bucket."""
     counts = df.groupby("log2_refs_since_last_access")["count"].sum().sort_index()
-    cumulative = counts.cumsum() / counts.sum()
-    return cumulative
+    return counts.cumsum() / counts.sum()
 
 
 def reuse(df, title, path):
     cumulative = reuse_curve(df)
-    fig, ax = plt.subplots(figsize=(8, 4.5))
-    ax.step(cumulative.index, cumulative.values, where="post", marker="o")
-    ax.set_xlabel("log2(memory references since the page was last accessed)")
-    ax.set_ylabel("Cumulative fraction of re-accesses")
-    ax.set_title(title)
+    fig, ax = plt.subplots(figsize=FIG_SIZE_LINE, layout="constrained")
+    ax.step(cumulative.index, cumulative.values, where="post", marker="o",
+            markersize=6, color="#333333")
+    ax.set_xlabel("log2(memory references since last access)")
+    ax.set_ylabel("Cumulative fraction")
     ax.set_ylim(0, 1.02)
-    ax.grid(alpha=0.3)
-    fig.tight_layout()
-    fig.savefig(path, dpi=120)
+    set_title(ax, title)
+    plt.savefig(path, dpi=DPI)
+    plt.close(fig)
+
+
+def reuse_compare(bench_reuse, runs, title, path):
+    """One reuse curve per run, for the same benchmark and rank."""
+    fig, ax = plt.subplots(figsize=FIG_SIZE_LINE, layout="constrained")
+    markers = ["o", "D", "^", "s", "*", "P"]
+    for i, run in enumerate(runs):
+        r = bench_reuse[bench_reuse["run"] == run]
+        if r.empty:
+            continue
+        cumulative = reuse_curve(r)
+        ax.step(cumulative.index, cumulative.values, where="post",
+                marker=markers[i % len(markers)], markersize=6, label=run)
+    ax.set_xlabel("log2(memory references since last access)")
+    ax.set_ylabel("Cumulative fraction")
+    ax.set_ylim(0, 1.02)
+    ax.legend(title="Run", loc="best", fontsize=FONT_SIZE_LEGEND)
+    set_title(ax, title)
+    plt.savefig(path, dpi=DPI)
     plt.close(fig)
 
 
@@ -97,13 +144,16 @@ def main():
         print(f"No CSVs at {CSV_DIR}; run collection/dynamorio_collect.py first",
               file=sys.stderr)
         return 1
+    sns.set_theme(style="whitegrid")
+    apply_publication_styles()
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
     pages, reuse_df, summary = load()
     summary["benchmark"] = summary["run"].str.split("_").str[0]
     pages["benchmark"] = pages["run"].str.split("_").str[0]
     reuse_df["benchmark"] = reuse_df["run"].str.split("_").str[0]
 
     for bench, bsummary in summary.groupby("benchmark"):
-        bench_dir = os.path.join(PLOT_DIR, bench)
+        bench_dir = os.path.join(OUTPUT_DIR, bench)
         os.makedirs(bench_dir, exist_ok=True)
         bpages = pages[pages["benchmark"] == bench]
         breuse = reuse_df[reuse_df["benchmark"] == bench]
@@ -114,32 +164,20 @@ def main():
             r = breuse[(breuse["run"] == run) & (breuse["rank"] == rank)]
             if p.empty:
                 continue
-            heatmap(p, f"{tag}: page accesses over time",
+            heatmap(p, f"{run}: page accesses over time",
                     os.path.join(bench_dir, f"{tag}_heatmap.png"))
-            activity(p, f"{tag}: accesses per time chunk",
-                     os.path.join(bench_dir, f"{tag}_activity.png"))
+            working_set(p, f"{run}: working set",
+                        os.path.join(bench_dir, f"{tag}_working_set.png"))
             if not r.empty:
-                reuse(r, f"{tag}: reuse distance", os.path.join(bench_dir, f"{tag}_reuse.png"))
+                reuse(r, f"{run}: reuse distance", os.path.join(bench_dir, f"{tag}_reuse.png"))
 
         for rank in sorted(bsummary["rank"].unique()):
-            fig, ax = plt.subplots(figsize=(8, 4.5))
-            for run in sorted(bsummary["run"].unique()):
-                r = breuse[(breuse["run"] == run) & (breuse["rank"] == rank)]
-                if r.empty:
-                    continue
-                cumulative = reuse_curve(r)
-                ax.step(cumulative.index, cumulative.values, where="post", marker="o", label=run)
-            ax.set_xlabel("log2(memory references since the page was last accessed)")
-            ax.set_ylabel("Cumulative fraction of re-accesses")
-            ax.set_title(f"{bench}: reuse distance by run, rank {rank}")
-            ax.set_ylim(0, 1.02)
-            ax.grid(alpha=0.3)
-            ax.legend(fontsize=7)
-            fig.tight_layout()
-            fig.savefig(os.path.join(bench_dir, f"reuse_compare_rank{rank}.png"), dpi=120)
-            plt.close(fig)
+            runs = sorted(bsummary[bsummary["rank"] == rank]["run"].unique())
+            reuse_compare(breuse[breuse["rank"] == rank], runs,
+                          f"{bench}: reuse distance by run (rank {rank})",
+                          os.path.join(bench_dir, f"reuse_compare_rank{rank}.png"))
 
-    print(f"Wrote plots to {PLOT_DIR}, one folder per benchmark")
+    print(f"Wrote plots to {OUTPUT_DIR}, one folder per benchmark")
     return 0
 
 

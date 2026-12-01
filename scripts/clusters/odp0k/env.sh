@@ -11,3 +11,4 @@ module purge
 module load mpi/openmpi-x86_64
 module load veloc
 module load DynamoRIO/11.92.2
+module load likwid/5.5.2
