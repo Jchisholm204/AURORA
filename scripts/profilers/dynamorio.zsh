@@ -11,6 +11,10 @@
 : ${AURORA_DR_CHUNK_REFS:=1000000}
 : ${AURORA_DR_PAGE_SHIFT:=12}
 
+# DynamoRIO instruments every instruction, so one rank is enough to capture the
+# access pattern; extra ranks mostly repeat it at a large cost in run time.
+: ${AURORA_PROFILER_PROCS:=1}
+
 AURORA_DR_CLIENT_SRC="${AURORA_SCRIPT_DIR}/profilers/dynamorio_client"
 AURORA_DR_CLIENT_BUILD="${AURORA_CLUSTER_TMP_DIR}/profilers/dynamorio_client"
 AURORA_DR_CLIENT_LIB="${AURORA_DR_CLIENT_BUILD}/libpage_timeline.so"
