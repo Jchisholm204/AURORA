@@ -40,6 +40,9 @@ function submit_test() {
 	else
 		local JOB_FULL_NAME="${JOB_NAME}_multi"
 	fi
+	# Every job logs into a directory named after itself. A profiler that runs
+	# the same job several times (LIKWID hardware groups) tags the run names,
+	# not the directory.
 	local LOG_DIR="${AURORA_LOG_DIR}/${JOB_FULL_NAME}"
 	mkdir -p "$LOG_DIR"
 
@@ -61,7 +64,9 @@ function submit_test() {
 			local ALLOC_NODES=${#USED_NODES}
 			local NODELIST="${(j:,:)USED_NODES}"
 
-			sbatch --export=${(j:,:)AURORA_EXPORT_LIST} \
+			local -a JOB_EXPORT_LIST=(${AURORA_EXPORT_LIST} AURORA_JOB_LOG_DIR)
+			AURORA_JOB_LOG_DIR="${LOG_DIR}" \
+			sbatch --export=${(j:,:)JOB_EXPORT_LIST} \
 				--output="${LOG_DIR}/slurm-%j.log" \
 				--job-name="${JOB_FULL_NAME}" \
 				--nodes="${ALLOC_NODES}" \
@@ -75,6 +80,7 @@ function submit_test() {
 				"${TEST_ARGS[@]}"
 		else
 			# SSH: server launch is handled by the launcher
+			AURORA_JOB_LOG_DIR="${LOG_DIR}" \
 			${AURORA_TESTS_DIR}/${JOB_SCRIPT} \
 				"${JOB_FULL_NAME}" \
 				"${TEST_NODES}" \
@@ -93,6 +99,7 @@ function submit_test() {
 			echo " NAME: ${PAIR_JOB_NAME}"
 			echo " TEST_NODE: ${TEST_NODE}"
 			echo " BACKEND_NODE: ${BACKEND_NODE}"
+			AURORA_JOB_LOG_DIR="${LOG_DIR}" \
 			${AURORA_TESTS_DIR}/${JOB_SCRIPT} \
 				"${PAIR_JOB_NAME}" \
 				"${TEST_NODE}" \

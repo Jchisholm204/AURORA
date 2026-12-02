@@ -18,9 +18,6 @@ RUN_PROFILE_LULESH=true
 RUN_PROFILE_AMG=true
 RUN_PROFILE_MINIVITE=true
 
-# LIKWID hardware groups, one per run (see profilers/likwid.zsh)
-PROFILE_LIKWID_GROUPS=(MEM FLOPS_DP CACHE TLB CPI BRANCH)
-
 # -- Profile Parameters --
 # Number of trial iterations to run for every profiled test
 PROFILE_N_RUNS=1
@@ -36,158 +33,120 @@ PROFILE_LULESH_ITERS='40'
 PROFILE_AMG_SIZE='10'
 PROFILE_MINIVITE_VERTICES='10000'
 
-# DynamoRIO profiles
+# -- Profiler Contract --
+# A profiler module is sourced before its runs. It may fill
+#   AURORA_PROFILER_CONFIGS   configurations to run, one profiled run each
+#                             (LIKWID: hardware groups; empty: a single run)
+# and reads AURORA_PROFILER_CONFIG, which names the configuration of the run in
+# progress. The launchers call ath_profiler_wrap to start the tool.
+
+function _ath_submit_heatdis(){
+    if [[ $RUN_PROFILE_HEATDIS != "true" ]]; then
+        return 0
+    fi
+    submit_test 'heat_distribution_aurora.zsh' '08:00:00' \
+        "heatdis_aurora_${AURORA_PROFILER}" \
+        '1' \
+        "${PROFILE_N_RUNS}" \
+        "${PROFILE_HEATDIS_MEM}" \
+        "${PROFILE_PROCS}" \
+        "${PROFILE_BACKEND_THREADS}"
+    submit_test 'heat_distribution.zsh' '08:00:00' \
+        "heatdis_orig_${AURORA_PROFILER}" \
+        '1' \
+        "${PROFILE_N_RUNS}" \
+        "${PROFILE_HEATDIS_MEM}" \
+        "${PROFILE_PROCS}"
+}
+
+function _ath_submit_lulesh(){
+    if [[ $RUN_PROFILE_LULESH != "true" ]]; then
+        return 0
+    fi
+    submit_test 'lulesh_aurora.zsh' '08:00:00' \
+        "lulesh_aurora_${AURORA_PROFILER}" \
+        '1' \
+        "${PROFILE_N_RUNS}" \
+        "${PROFILE_LULESH_SIZE}" \
+        "${PROFILE_PROCS}" \
+        "${PROFILE_BACKEND_THREADS}" \
+        "${PROFILE_LULESH_ITERS}"
+    submit_test 'lulesh.zsh' '08:00:00' \
+        "lulesh_orig_${AURORA_PROFILER}" \
+        '1' \
+        "${PROFILE_N_RUNS}" \
+        "${PROFILE_LULESH_SIZE}" \
+        "${PROFILE_PROCS}" \
+        "${PROFILE_LULESH_ITERS}"
+}
+
+function _ath_submit_amg(){
+    if [[ $RUN_PROFILE_AMG != "true" ]]; then
+        return 0
+    fi
+    submit_test 'amg_aurora.zsh' '08:00:00' \
+        "amg_aurora_${AURORA_PROFILER}" \
+        '1' \
+        "${PROFILE_N_RUNS}" \
+        "${PROFILE_AMG_SIZE}" \
+        "${PROFILE_PROCS}" \
+        "${PROFILE_BACKEND_THREADS}"
+    submit_test 'amg.zsh' '08:00:00' \
+        "amg_orig_${AURORA_PROFILER}" \
+        '1' \
+        "${PROFILE_N_RUNS}" \
+        "${PROFILE_AMG_SIZE}" \
+        "${PROFILE_PROCS}"
+}
+
+function _ath_submit_minivite(){
+    if [[ $RUN_PROFILE_MINIVITE != "true" ]]; then
+        return 0
+    fi
+    submit_test 'minivite_aurora.zsh' '08:00:00' \
+        "minivite_aurora_${AURORA_PROFILER}" \
+        '1' \
+        "${PROFILE_N_RUNS}" \
+        "${PROFILE_MINIVITE_VERTICES}" \
+        "${PROFILE_PROCS}" \
+        "${PROFILE_BACKEND_THREADS}"
+    submit_test 'minivite.zsh' '08:00:00' \
+        "minivite_orig_${AURORA_PROFILER}" \
+        '1' \
+        "${PROFILE_N_RUNS}" \
+        "${PROFILE_MINIVITE_VERTICES}" \
+        "${PROFILE_PROCS}"
+}
+
+# -- Profile Runs --
+# One job per benchmark and variant; every profiler configuration is a separate
+# run inside that job, distinguished by AURORA_PROFILER_CONFIG.
+
+local -a PROFILERS
 if [[ $RUN_PROFILE_DYNAMORIO == "true" ]]; then
-	export AURORA_PROFILER='dynamorio'
-
-	if [[ $RUN_PROFILE_HEATDIS == "true" ]]; then
-		submit_test 'heat_distribution_aurora.zsh' '08:00:00' \
-			'heatdis_aurora_dr' \
-			'1' \
-			"${PROFILE_N_RUNS}" \
-			"${PROFILE_HEATDIS_MEM}" \
-			"${PROFILE_PROCS}" \
-			"${PROFILE_BACKEND_THREADS}"
-
-		submit_test 'heat_distribution.zsh' '08:00:00' \
-			'heatdis_orig_dr' \
-			'1' \
-			"${PROFILE_N_RUNS}" \
-			"${PROFILE_HEATDIS_MEM}" \
-			"${PROFILE_PROCS}"
-	fi
-
-	if [[ $RUN_PROFILE_LULESH == "true" ]]; then
-		submit_test 'lulesh_aurora.zsh' '08:00:00' \
-			'lulesh_aurora_dr' \
-			'1' \
-			"${PROFILE_N_RUNS}" \
-			"${PROFILE_LULESH_SIZE}" \
-			"${PROFILE_PROCS}" \
-			"${PROFILE_BACKEND_THREADS}" \
-			"${PROFILE_LULESH_ITERS}"
-
-		submit_test 'lulesh.zsh' '08:00:00' \
-			'lulesh_orig_dr' \
-			'1' \
-			"${PROFILE_N_RUNS}" \
-			"${PROFILE_LULESH_SIZE}" \
-			"${PROFILE_PROCS}" \
-			"${PROFILE_LULESH_ITERS}"
-	fi
-
-	if [[ $RUN_PROFILE_AMG == "true" ]]; then
-		submit_test 'amg_aurora.zsh' '08:00:00' \
-			'amg_aurora_dr' \
-			'1' \
-			"${PROFILE_N_RUNS}" \
-			"${PROFILE_AMG_SIZE}" \
-			"${PROFILE_PROCS}" \
-			"${PROFILE_BACKEND_THREADS}"
-
-		submit_test 'amg.zsh' '08:00:00' \
-			'amg_orig_dr' \
-			'1' \
-			"${PROFILE_N_RUNS}" \
-			"${PROFILE_AMG_SIZE}" \
-			"${PROFILE_PROCS}"
-	fi
-
-	if [[ $RUN_PROFILE_MINIVITE == "true" ]]; then
-		submit_test 'minivite_aurora.zsh' '08:00:00' \
-			'minivite_aurora_dr' \
-			'1' \
-			"${PROFILE_N_RUNS}" \
-			"${PROFILE_MINIVITE_VERTICES}" \
-			"${PROFILE_PROCS}" \
-			"${PROFILE_BACKEND_THREADS}"
-
-		submit_test 'minivite.zsh' '08:00:00' \
-			'minivite_orig_dr' \
-			'1' \
-			"${PROFILE_N_RUNS}" \
-			"${PROFILE_MINIVITE_VERTICES}" \
-			"${PROFILE_PROCS}"
-	fi
+    PROFILERS+=(dynamorio)
 fi
-
-# LIKWID counter profiles: one hardware group per run, same sizes as above
 if [[ $RUN_PROFILE_LIKWID == "true" ]]; then
-	export AURORA_PROFILER='likwid'
-	for GROUP in "${PROFILE_LIKWID_GROUPS[@]}"; do
-		export AURORA_LIKWID_GROUP="${GROUP}"
-
-		if [[ $RUN_PROFILE_HEATDIS == "true" ]]; then
-			submit_test 'heat_distribution_aurora.zsh' '08:00:00' \
-				"heatdis_aurora_likwid_${GROUP}" \
-				'1' \
-				"${PROFILE_N_RUNS}" \
-				"${PROFILE_HEATDIS_MEM}" \
-				"${PROFILE_PROCS}" \
-				"${PROFILE_BACKEND_THREADS}"
-
-			submit_test 'heat_distribution.zsh' '08:00:00' \
-				"heatdis_orig_likwid_${GROUP}" \
-				'1' \
-				"${PROFILE_N_RUNS}" \
-				"${PROFILE_HEATDIS_MEM}" \
-				"${PROFILE_PROCS}"
-		fi
-
-		if [[ $RUN_PROFILE_LULESH == "true" ]]; then
-			submit_test 'lulesh_aurora.zsh' '08:00:00' \
-				"lulesh_aurora_likwid_${GROUP}" \
-				'1' \
-				"${PROFILE_N_RUNS}" \
-				"${PROFILE_LULESH_SIZE}" \
-				"${PROFILE_PROCS}" \
-				"${PROFILE_BACKEND_THREADS}" \
-				"${PROFILE_LULESH_ITERS}"
-
-			submit_test 'lulesh.zsh' '08:00:00' \
-				"lulesh_orig_likwid_${GROUP}" \
-				'1' \
-				"${PROFILE_N_RUNS}" \
-				"${PROFILE_LULESH_SIZE}" \
-				"${PROFILE_PROCS}" \
-				"${PROFILE_LULESH_ITERS}"
-		fi
-
-		if [[ $RUN_PROFILE_AMG == "true" ]]; then
-			submit_test 'amg_aurora.zsh' '08:00:00' \
-				"amg_aurora_likwid_${GROUP}" \
-				'1' \
-				"${PROFILE_N_RUNS}" \
-				"${PROFILE_AMG_SIZE}" \
-				"${PROFILE_PROCS}" \
-				"${PROFILE_BACKEND_THREADS}"
-
-			submit_test 'amg.zsh' '08:00:00' \
-				"amg_orig_likwid_${GROUP}" \
-				'1' \
-				"${PROFILE_N_RUNS}" \
-				"${PROFILE_AMG_SIZE}" \
-				"${PROFILE_PROCS}"
-		fi
-
-		if [[ $RUN_PROFILE_MINIVITE == "true" ]]; then
-			submit_test 'minivite_aurora.zsh' '08:00:00' \
-				"minivite_aurora_likwid_${GROUP}" \
-				'1' \
-				"${PROFILE_N_RUNS}" \
-				"${PROFILE_MINIVITE_VERTICES}" \
-				"${PROFILE_PROCS}" \
-				"${PROFILE_BACKEND_THREADS}"
-
-			submit_test 'minivite.zsh' '08:00:00' \
-				"minivite_orig_likwid_${GROUP}" \
-				'1' \
-				"${PROFILE_N_RUNS}" \
-				"${PROFILE_MINIVITE_VERTICES}" \
-				"${PROFILE_PROCS}"
-		fi
-	done
-	unset AURORA_LIKWID_GROUP
+    PROFILERS+=(likwid)
 fi
 
-unset AURORA_PROFILER
+local PROFILER CONFIG
+for PROFILER in "${PROFILERS[@]}"; do
+    export AURORA_PROFILER="${PROFILER}"
+    AURORA_PROFILER_CONFIGS=()
+    source "${AURORA_SCRIPT_DIR}/profilers/${PROFILER}.zsh"
+    # A profiler with no configurations runs once, untagged
+    if (( ${#AURORA_PROFILER_CONFIGS} == 0 )); then
+        AURORA_PROFILER_CONFIGS=("")
+    fi
+
+    for CONFIG in "${AURORA_PROFILER_CONFIGS[@]}"; do
+        export AURORA_PROFILER_CONFIG="${CONFIG}"
+        _ath_submit_heatdis
+        _ath_submit_lulesh
+        _ath_submit_amg
+        _ath_submit_minivite
+    done
+done
+
+unset AURORA_PROFILER AURORA_PROFILER_CONFIG AURORA_PROFILER_CONFIGS

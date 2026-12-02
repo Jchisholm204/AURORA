@@ -6,7 +6,7 @@
 source ${AURORA_SCRIPT_DIR}/env.sh
 
 local JOB_NAME=$1
-local LOG_DIR="${AURORA_LOG_DIR}/${JOB_NAME}"
+local LOG_DIR="${AURORA_JOB_LOG_DIR:-${AURORA_LOG_DIR}/${JOB_NAME}}"
 local TEST_NODES=$2
 local BACKEND_NODES=$3
 local N_RUNS=$4

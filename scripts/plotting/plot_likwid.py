@@ -71,8 +71,9 @@ def series_label(run):
 
 
 def base_run(run):
-    """Run name without the LIKWID group suffix, so groups can be paired."""
-    return re.sub(r"_likwid_[A-Za-z_0-9]+$", "", run)
+    """Run name without the profiler marker and everything after it, so the
+    runs of one job can be matched across LIKWID hardware groups."""
+    return re.sub(r"_likwid_.*$", "", run)
 
 
 DISPLAY_NAMES = {

@@ -21,16 +21,24 @@ function ath_launch_test(){
         printf "Error: Unknown launch platform '%s'\n" "$AURORA_LAUNCH_PLATFORM" >&2
         return 1
     fi
-    
+
+    # A profiler may run the same job more than once (LIKWID counts one hardware
+    # group per run). Its configuration tags the run name, which keeps the log
+    # files and trace directories distinct.
+    local ATH_RUN_NAME="${ATH_JOB_NAME}"
+    if [[ -n "$AURORA_PROFILER_CONFIG" ]]; then
+        ATH_RUN_NAME="${ATH_RUN_NAME}_${AURORA_PROFILER_CONFIG}"
+    fi
+
     "$ATH_LAUNCHER" \
-        ${ATH_JOB_NAME} \
+        ${ATH_RUN_NAME} \
         ${ATH_JOB_LOG_DIR} \
         ${ATH_TEST_EXE} \
         ${ATH_TEST_NODES} \
         ${ATH_TEST_PROCS} \
         ${ATH_BACKEND_EXE} \
         ${ATH_BACKEND_NODES} \
-        > "${ATH_JOB_LOG_DIR}/${ATH_JOB_NAME}.log" 2>&1
+        > "${ATH_JOB_LOG_DIR}/${ATH_RUN_NAME}.log" 2>&1
 }
 
 # RUN

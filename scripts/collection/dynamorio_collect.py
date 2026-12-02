@@ -60,7 +60,8 @@ def read_rank(rank_dir):
 
 
 def main():
-    run_dirs = sorted(glob.glob(os.path.join(LOG_DIR, "*", "*_dynamorio")))
+    run_dirs = sorted(glob.glob(os.path.join(LOG_DIR, "**", "*_dynamorio"),
+                                recursive=True))
     if not run_dirs:
         print(f"No DynamoRIO runs found under {LOG_DIR}", file=sys.stderr)
         return 1

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Collects LIKWID timeline output into CSVs for plotting.
 
-Reads <AURORA_LOG_DIR>/<job>/<run>_likwid/rank<r>/timeline_<group>.txt written by
-profilers/likwid.zsh, with the column names from the matching .header file.
+Reads <AURORA_LOG_DIR>/<app>_<variant>_likwid/<run>_likwid/rank<r>/timeline_<group>.txt
+written by profilers/likwid.zsh, with the column names from the matching .header
+file.
 
 LIKWID prints one header name per metric but repeats every metric after
 "Total runtime [s]" once per counted CPU, so each timeline row is expanded into
@@ -126,8 +127,8 @@ def drop_partial_intervals(records):
 
 
 def main():
-    timelines = sorted(glob.glob(os.path.join(LOG_DIR, "*", "*_likwid", "rank*",
-                                              "timeline_*.txt")))
+    timelines = sorted(glob.glob(os.path.join(LOG_DIR, "**", "*_likwid", "rank*",
+                                              "timeline_*.txt"), recursive=True))
     if not timelines:
         print(f"No LIKWID timelines found under {LOG_DIR}", file=sys.stderr)
         return 1

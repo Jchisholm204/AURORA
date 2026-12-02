@@ -1,6 +1,7 @@
 #!/usr/bin/env zsh
 
 # Profiler: LIKWID
+# Sourced by run_profilers.sh: fills AURORA_PROFILER_CONFIGS with the hardware groups
 # Sourced by launchers: ath_profiler_wrap
 # Run directly as the per-rank shim: zsh likwid.zsh --rank-shim <trace_dir> -- <app> <args>
 #
@@ -9,8 +10,14 @@
 # stdout, so the shim records the header separately and captures the rows into
 # timeline_<group>.txt in the rank directory.
 
+# Hardware performance groups to count, one profiled run each
+if [[ -z "${AURORA_LIKWID_GROUPS[*]}" ]]; then
+    AURORA_LIKWID_GROUPS=(MEM FLOPS_DP CACHE TLB CPI BRANCH)
+fi
+AURORA_PROFILER_CONFIGS=("${AURORA_LIKWID_GROUPS[@]}")
+
 # Hardware performance group, cores to count on, and timeline interval
-: ${AURORA_LIKWID_GROUP:=MEM}
+: ${AURORA_LIKWID_GROUP:=${AURORA_PROFILER_CONFIG:-MEM}}
 : ${AURORA_LIKWID_CORES:=0-3}
 : ${AURORA_LIKWID_INTERVAL:=200ms}
 

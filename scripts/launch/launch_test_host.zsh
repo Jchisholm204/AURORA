@@ -26,9 +26,9 @@ function ath_launch_test_host(){
 
     # Profiler Setup
     local ATH_PROFILE_CMD=""
-    local ATH_TRACE_DIR="${ATH_JOB_LOG_DIR}/${ATH_JOB_NAME}_${AURORA_PROFILER}"
     if [[ -n "${AURORA_PROFILER}" ]]; then
         source "${AURORA_SCRIPT_DIR}/profilers/${AURORA_PROFILER}.zsh"
+        local ATH_TRACE_DIR="${ATH_JOB_LOG_DIR}/${ATH_JOB_NAME}_${AURORA_PROFILER}"
         ATH_PROFILE_CMD=$(ath_profiler_wrap "${ATH_TRACE_DIR}") || return 1
     fi
 
