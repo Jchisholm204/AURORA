@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Collects mpiP reports into CSVs for plotting.
+"""Collects mpiP reports into per-application CSVs for plotting.
 
-Reads <AURORA_LOG_DIR>/<job>/<run>_mpip/*.mpiP written by profilers/mpip.zsh.
-mpiP merges the statistics of every task on rank 0 at MPI_Finalize and writes
-one text report per run, made of fixed-width tables. The tables are octothorpe
-(@---) delimited; data rows are whitespace separated, but a blank field (an
-unknown source line, a callsite level without an MPI call) leaves a gap, so each
-table is parsed with its own known column order.
+Reads <AURORA_LOG_DIR>/<application>_mpip/<run>_mpip/*.mpiP written by
+profilers/mpip.zsh. mpiP merges the statistics of every task on rank 0 at
+MPI_Finalize and writes one text report per run, made of fixed-width tables.
+The tables are octothorpe (@---) delimited; data rows are whitespace separated,
+but a blank field (an unknown source line, a callsite level without an MPI
+call) leaves a gap, so each table is parsed with its own known column order.
 
-Writes four CSVs to <AURORA_LOG_DIR>/profile_csv/:
+Writes four CSVs per application to <AURORA_LOG_DIR>/profile_csv/<application>/:
   mpip_time.csv       run, pass, rank, app_time_s, mpi_time_s, mpi_pct
   mpip_callsites.csv  run, pass, id, level, file, line, parent, mpi_call
   mpip_aggregate.csv  run, pass, call, site, time_ms, app_pct, mpi_pct, count, cov
@@ -25,6 +25,7 @@ import sys
 LOG_DIR = os.environ.get("AURORA_LOG_DIR", os.path.join(os.getcwd(), "results/0.0.5"))
 OUT_DIR = os.path.join(LOG_DIR, "profile_csv")
 
+PROFILER_SUFFIX = "_mpip"
 RUN_RE = re.compile(r"^(?P<run>.+)_mpip$")
 SECTION_RE = re.compile(r"^@---\s+(?P<title>.+?)\s+-{3,}\s*$")
 
@@ -170,6 +171,15 @@ def collect_run(path):
     }
 
 
+def write_table(path, fields, rows):
+    """One CSV per application, created on first use."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def main():
     reports = sorted(glob.glob(os.path.join(LOG_DIR, "**", "*_mpip", "*.mpiP"),
                                recursive=True))
@@ -190,50 +200,46 @@ def main():
         if skipped > 0:
             print(f"{os.path.basename(run_dir)}: {skipped} older report(s) ignored")
 
-    os.makedirs(OUT_DIR, exist_ok=True)
-    time_out = []
-    callsite_out = []
-    aggregate_out = []
-    message_out = []
-
+    tables = {}
     for run_dir, path in sorted(newest.items()):
+        app_variant = os.path.basename(run_dir)[:-len(PROFILER_SUFFIX)]  # "heatdis_aurora" from "heatdis_aurora_mpip"
+        app = os.path.join(os.path.basename(os.path.dirname(run_dir)), app_variant)  # "heatdis_aurora_mpip"
         run = RUN_RE.match(os.path.basename(run_dir)).group("run")
         ptag = pass_name(run)
-        tables = collect_run(path)
-
-        for row in tables["time"]:
-            time_out.append({"run": run, "pass": ptag, **row})
-        for row in tables["callsites"]:
-            callsite_out.append({"run": run, "pass": ptag, **row})
-        for row in tables["aggregate"]:
-            aggregate_out.append({"run": run, "pass": ptag, **row})
-        for row in tables["messages"]:
-            message_out.append({"run": run, "pass": ptag, **row})
-
-        print(f"{run}: tasks={len(tables['time'])} "
-              f"callsites={len(tables['callsites'])} calls={len(tables['aggregate'])}")
+        parsed = collect_run(path)
+        table = tables.setdefault(app, {"time": [], "callsites": [],
+                                        "aggregate": [], "messages": []})
+        for row in parsed["time"]:
+            table["time"].append({"run": run, "pass": ptag, **row})
+        for row in parsed["callsites"]:
+            table["callsites"].append({"run": run, "pass": ptag, **row})
+        for row in parsed["aggregate"]:
+            table["aggregate"].append({"run": run, "pass": ptag, **row})
+        for row in parsed["messages"]:
+            table["messages"].append({"run": run, "pass": ptag, **row})
+        print(f"{app}: {run}: tasks={len(parsed['time'])} "
+              f"callsites={len(parsed['callsites'])} calls={len(parsed['aggregate'])}")
 
     outputs = {
         "mpip_time.csv": (
             ["run", "pass", "rank", "app_time_s", "mpi_time_s", "mpi_pct"],
-            time_out),
+            "time"),
         "mpip_callsites.csv": (
             ["run", "pass", "id", "level", "file", "line", "parent", "mpi_call"],
-            callsite_out),
+            "callsites"),
         "mpip_aggregate.csv": (
             ["run", "pass", "call", "site", "time_ms", "app_pct", "mpi_pct",
-             "count", "cov"], aggregate_out),
+             "count", "cov"], "aggregate"),
         "mpip_messages.csv": (
             ["run", "pass", "call", "site", "rank", "count", "max_bytes",
-             "mean_bytes", "min_bytes", "sum_bytes"], message_out),
+             "mean_bytes", "min_bytes", "sum_bytes"], "messages"),
     }
-    for name, (fields, rows) in outputs.items():
-        with open(os.path.join(OUT_DIR, name), "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(rows)
+    for app in sorted(tables):
+        app_dir = os.path.join(OUT_DIR, app)
+        for name, (fields, key) in outputs.items():
+            write_table(os.path.join(app_dir, name), fields, tables[app][key])
 
-    print(f"Wrote mpiP CSVs to {OUT_DIR}")
+    print(f"Wrote mpiP CSVs for {len(tables)} applications to {OUT_DIR}")
     return 0
 
 

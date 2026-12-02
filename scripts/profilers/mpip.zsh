@@ -29,8 +29,5 @@ function ath_profiler_wrap(){
     # LD_PRELOAD the cluster environment already uses. The launcher word-splits
     # this command, so the MPIP options are joined with the commas mpiP accepts
     # rather than with spaces.
-    printf "env LD_PRELOAD=%s MPIP=-f%s,-k%s" \
-        "${LD_PRELOAD:+${LD_PRELOAD}:}${ATH_MPIP_LIB}" \
-        "${ATH_TRACE_DIR}" \
-        "${AURORA_MPIP_STACK_DEPTH}"
+    local env_prefix="env LD_PRELOAD=${LD_PRELOAD:+${LD_PRELOAD}:}${ATH_MPIP_LIB} MPIP=-f${ATH_TRACE_DIR},-k${AURORA_MPIP_STACK_DEPTH}"
 }
