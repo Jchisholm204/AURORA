@@ -88,7 +88,16 @@ function _ath_profile_job(){
     # Submits one profiled job, unless its results folder is already present
     # $1 - job script, $2 - time limit, $3 - job name (the results folder), then the job arguments
     local ATH_JOB_NAME=$3
-    if [[ -d "${AURORA_LOG_DIR}/${ATH_JOB_NAME}" ]]; then
+    local ATH_JOB_DIR="${AURORA_LOG_DIR}/${ATH_JOB_NAME}"
+    # LIKWID runs every hardware group in one job folder, so a group is present
+    # when its own run log exists there
+    if [[ -n "${AURORA_PROFILER_CONFIG}" ]]; then
+        local -a ATH_DONE=( "${ATH_JOB_DIR}"/*_${AURORA_PROFILER_CONFIG}.log(N) )
+        if (( ${#ATH_DONE} > 0 )); then
+            printf "Skipping %s %s: results already present\n" "${ATH_JOB_NAME}" "${AURORA_PROFILER_CONFIG}"
+            return 0
+        fi
+    elif [[ -d "${ATH_JOB_DIR}" ]]; then
         printf "Skipping %s: results already present\n" "${ATH_JOB_NAME}"
         return 0
     fi
@@ -187,13 +196,7 @@ function _ath_submit_hpccg(){
         return 0
     fi
     local SIZE=$(_ath_profile_param HPCCG_SIZE)
-    _ath_profile_job 'hpccg_aurora.zsh' '08:00:00' \
-        "hpccg_aurora_${AURORA_PROFILER}" \
-        '1' \
-        "${AURORA_PROFILER_RUNS}" \
-        "${SIZE}" \
-        "${AURORA_PROFILER_PROCS}" \
-        "${PROFILE_BACKEND_THREADS}"
+    # hpccg_aurora is excluded for now: its checkpoint/restore run fails (AFV Error 2)
     _ath_profile_job 'hpccg.zsh' '08:00:00' \
         "hpccg_orig_${AURORA_PROFILER}" \
         '1' \

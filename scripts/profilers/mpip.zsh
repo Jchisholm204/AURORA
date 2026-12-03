@@ -30,4 +30,5 @@ function ath_profiler_wrap(){
     # this command, so the MPIP options are joined with the commas mpiP accepts
     # rather than with spaces.
     local env_prefix="env LD_PRELOAD=${LD_PRELOAD:+${LD_PRELOAD}:}${ATH_MPIP_LIB} MPIP=-f${ATH_TRACE_DIR},-k${AURORA_MPIP_STACK_DEPTH}"
+    printf "%s" "${env_prefix}"
 }
