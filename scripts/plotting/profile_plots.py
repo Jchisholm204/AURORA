@@ -8,10 +8,8 @@ written with the table it plots, as a CSV next to it:
                           memory_bandwidth_<series>.png, dram_traffic_<series>.png,
                           load_store_counts_<series>.png, ipc_<series>.png,
                           memory_used_<series>.png, load_store_ratio_<series>.png
-  profile_plots/mpi/      mpi_time_share_<series>.png, mpi_calls_<bench>_<series>.png,
-                          mpi_calls_across_apps_<series>.png,
-                          mpi_messages_<series>.png, mpi_bytes_<series>.png,
-                          mpi_message_size_<series>.png
+  profile_plots/mpi/      mpi_time_share_<series>.png, mpi_calls_across_apps_<series>.png,
+                          mpi_message_count_<series>.png, mpi_message_sizes_<series>.png
   profile_plots/dynamorio/heatmap_page_accesses_<bench>_<series>.png
 """
 
@@ -33,7 +31,6 @@ from profile_data import (  # noqa: E402
     mpip_messages, mpip_time)
 
 HEATMAP_CMAP = "magma"
-CALLS_PER_APP = 10
 
 
 def bench_labels():
@@ -281,17 +278,6 @@ def call_shares(app, pass_name):
     return sites.groupby("call")["mpi_pct"].sum().sort_values(ascending=False)
 
 
-def figure_calls_per_app(series):
-    for bench in BENCHES:
-        shares = call_shares(series_app(series, bench), series.pass_name)
-        calls = list(shares.index[:CALLS_PER_APP])
-        values = [float(shares[call]) for call in calls]
-        barh_calls("mpi", f"mpi_calls_{bench}_{series.slug}.png",
-                   f"MPI calls, {BENCH_LABELS[bench]}: {series.label}",
-                   [(series.label, series.color, values)], calls,
-                   note="mpiP top twenty call sites only.")
-
-
 def figure_calls_across_apps(series):
     shares = {bench: call_shares(series_app(series, bench), series.pass_name)
               for bench in BENCHES}
@@ -306,30 +292,49 @@ def figure_calls_across_apps(series):
                note="mpiP top twenty call sites only.")
 
 
-def message_stats(app, pass_name):
+MESSAGE_SIZE_EDGES = [0, 16, 64, 256, 1024, 4096, 16384, 65536, np.inf]
+MESSAGE_SIZE_LABELS = ["<=16 B", "17-64 B", "65-256 B", "257 B-1 KiB", "1-4 KiB",
+                       "4-16 KiB", "16-64 KiB", ">64 KiB"]
+
+
+def message_size_counts(app, pass_name):
+    """Messages per size range. mpiP gives one average size per call site, so each
+    call site's messages are counted in the range of that average."""
     messages = mpip_messages(app, pass_name)
     if messages is None or messages.empty:
-        return float("nan"), float("nan"), float("nan")
-    count = float(messages["count"].sum())
-    total = float(messages["total_bytes"].sum())
-    return count, total, (total / count if count else float("nan"))
+        return [0] * len(MESSAGE_SIZE_LABELS)
+    ranges = pd.cut(messages["avg_bytes"], MESSAGE_SIZE_EDGES, labels=MESSAGE_SIZE_LABELS,
+                    right=True, include_lowest=True)
+    counts = messages.groupby(ranges, observed=False)["count"].sum()
+    return [float(counts.get(label, 0)) for label in MESSAGE_SIZE_LABELS]
 
 
-def figure_messages(series):
-    stats = [message_stats(series_app(series, b), series.pass_name) for b in BENCHES]
-    counts = [s[0] for s in stats]
-    megabytes = [s[1] / 1e6 for s in stats]
-    kilobytes = [s[2] / 1e3 for s in stats]
-    note = "mpiP top twenty call sites per table."
-    grouped_bars("mpi", f"mpi_messages_{series.slug}.png",
+def message_count(app, pass_name):
+    messages = mpip_messages(app, pass_name)
+    if messages is None or messages.empty:
+        return float("nan")
+    return float(messages["count"].sum())
+
+
+def figure_message_count(series):
+    counts = [message_count(series_app(series, bench), series.pass_name) for bench in BENCHES]
+    grouped_bars("mpi", f"mpi_message_count_{series.slug}.png",
                  f"Messages sent: {series.label}", "Messages sent", bench_labels(),
-                 [(series.label, series.color, counts)], note=note)
-    grouped_bars("mpi", f"mpi_bytes_{series.slug}.png",
-                 f"Bytes sent: {series.label}", "Bytes sent (MB)", bench_labels(),
-                 [(series.label, series.color, megabytes)], note=note)
-    grouped_bars("mpi", f"mpi_message_size_{series.slug}.png",
-                 f"Average message size: {series.label}", "Average message size (KB)",
-                 bench_labels(), [(series.label, series.color, kilobytes)], note=note)
+                 [(series.label, series.color, counts)],
+                 note="mpiP top twenty call sites per table.")
+
+
+def figure_message_sizes(series):
+    groups = []
+    for bench in BENCHES:
+        counts = np.array(message_size_counts(series_app(series, bench), series.pass_name))
+        total = counts.sum()
+        share = 100 * counts / total if total else counts * np.nan
+        groups.append((BENCH_LABELS[bench], BENCH_COLORS[bench], share))
+    grouped_bars("mpi", f"mpi_message_sizes_{series.slug}.png",
+                 f"Share of messages sent by size: {series.label}",
+                 "Share of messages sent (%)", MESSAGE_SIZE_LABELS, groups,
+                 note="mpiP per call site: each call site's messages are counted at its average size.")
 
 
 # ==========================================
@@ -392,9 +397,9 @@ def main():
         figure_memory_used(series)
         figure_load_store_ratio(series)
         figure_mpi_time_share(series)
-        figure_calls_per_app(series)
         figure_calls_across_apps(series)
-        figure_messages(series)
+        figure_message_count(series)
+        figure_message_sizes(series)
         figure_page_heatmaps(series)
 
 
