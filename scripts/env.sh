@@ -6,25 +6,28 @@
 #   otherwise it is assumed to be a local directory
 #   offset from the installation directory
 
-# local AURORA_CLUSTER_NAME="odp0k"
-local AURORA_CLUSTER_NAME="odp0k"
-local AURORA_LOG_DIR="results/0.0.5"
+AURORA_CLUSTER_NAME="odp0k"
+AURORA_LOG_DIR="results/0.0.5"
+
+# Include FLOPS_SP (single-precision flops) alongside FLOPS_DP (double-precision)
+# This allows analysis of mixed-precision applications; DATA gives loads and stores
+AURORA_LIKWID_GROUPS=(MEM FLOPS_DP FLOPS_SP CACHE TLB CPI BRANCH DATA)
 
 # -- END User Environment Variables -- 
 
 function _ath_finddir_basedir(){
     # Helper function to find the base repository directory (pure)
     # Returns by echo, return value indicates git (0) or fallback (1)
-    if [[ $(git rev-parse --is-inside-work-tree 2>& /dev/null) == true ]]; then
+    if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
         # Return through stdo (fd=1)
-        printf "%s" $(git rev-parse --show-toplevel)
+        printf "%s" "$(git rev-parse --show-toplevel)"
         return 0
     else
         # Compatibility layer for tarballs
-        printf "WARNING: Git repository not detected.\n" >& 2
-        printf "Using: %s as the top level directory.\n" $(pwd) >& 2
+        printf "WARNING: Git repository not detected.\n" >&2
+        printf "Using: %s as the top level directory.\n" "$(pwd)" >&2
         # Return through stdo (fd=1)
-        printf "%s" $(pwd)
+        printf "%s" "$(pwd)"
         return 1
     fi
 }
@@ -37,13 +40,14 @@ function _ath_finddir_abspath(){
     if [[ $DIR[1] == "/" ]]; then
         local DIR=$DIR
     else
-        local DIR="$(_ath_finddir_basedir 2>& /dev/null)/${DIR}"
+        local BASE_DIR="$(_ath_finddir_basedir 2>/dev/null)"
+        local DIR="${BASE_DIR:-$(pwd)}/$DIR"
     fi
 
     echo "$DIR"
 
     if [[ ! -d $DIR ]]; then
-        printf "Warning: Directory '%s' not found.\n" $DIR >& 2
+        printf "Warning: Directory '%s' not found.\n" "$DIR" >&2
         return 1
     else
         return 0
@@ -140,10 +144,14 @@ function ath_source_cluster_config(){
                 ;;
         esac
         # Remote backend launches require a client,backend node pair
-        if [[ "$AURORA_LAUNCH_PLATFORM" == (slurm|ssh) && "${AURORA_CLUSTER_NODES[1]}" != *,* ]]; then
-            printf "Error: %s launch requires 'client,backend' node entries\n" \
-                "$AURORA_LAUNCH_PLATFORM" >&2
-            return 5
+        if [[ "$AURORA_LAUNCH_PLATFORM" == "slurm" || "$AURORA_LAUNCH_PLATFORM" == "ssh" ]]; then
+            # Check if we have multi-node setup (comma-separated entries)
+            local first_node="${AURORA_CLUSTER_NODES[0]}"
+            if [[ "${#AURORA_CLUSTER_NODES[@]}" -gt 1 ]] || [[ ! "$first_node" == *,* ]]; then
+                printf "Error: %s launch requires 'client,backend' node entries\n" \
+                    "$AURORA_LAUNCH_PLATFORM" >&2
+                return 5
+            fi
         fi
 
         # Must compress the array into a string to share across scripts
@@ -161,3 +169,4 @@ ath_setup_env
 if ath_verify_cluster_config $AURORA_CLUSTER_NAME; then
     ath_source_cluster_config $AURORA_CLUSTER_NAME
 fi
+

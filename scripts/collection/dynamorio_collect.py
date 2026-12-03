@@ -73,8 +73,8 @@ def main():
 
     by_app = defaultdict(list)
     for run_dir in run_dirs:
-        app_variant = os.path.basename(run_dir)[:-len(PROFILER_SUFFIX)]  # "heatdis_aurora" from "heatdis_aurora_dynamorio"
-        app = os.path.join(os.path.basename(os.path.dirname(run_dir)), app_variant)  # "heatdis_aurora_dynamorio"
+        # "amg_aurora" from the job directory "amg_aurora_dynamorio"
+        app = os.path.basename(os.path.dirname(run_dir))[:-len(PROFILER_SUFFIX)]
         by_app[app].append(run_dir)
 
     for app in sorted(by_app):

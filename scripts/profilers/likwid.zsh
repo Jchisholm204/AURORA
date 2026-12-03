@@ -5,24 +5,26 @@
 # Sourced by launchers: ath_profiler_wrap
 # Run directly as the per-rank shim: zsh likwid.zsh --rank-shim <trace_dir> -- <app> <args>
 #
-# Counts one hardware performance group over time for each rank, on that rank's
-# slice of the core pool. LIKWID writes the timeline rows to stderr (mixed with
-# application output) and the column header to stdout, so the shim records the
-# header separately and captures the rows into timeline_<group>.txt in the rank
-# directory.
+# Counts one hardware performance group over the whole run for each rank, on
+# that rank's slice of the core pool. LIKWID writes its CSV report to a file
+# per group (raw events and derived metrics, one column per hardware thread):
+#   <trace_dir>/rank<N>/<GROUP>.csv
 
 # Hardware performance groups to count, one profiled run each
+#   FLOPS_DP / FLOPS_SP  double and single precision floating point
+#   BRANCH               branch instructions and mispredictions
+#   DATA                 loads and stores (load to store ratio)
+#   MEM, CACHE, TLB, CPI memory traffic, cache, TLB and cycle breakdowns
 if [[ -z "${AURORA_LIKWID_GROUPS[*]}" ]]; then
-    AURORA_LIKWID_GROUPS=(MEM FLOPS_DP CACHE TLB CPI BRANCH)
+    AURORA_LIKWID_GROUPS=(MEM FLOPS_DP FLOPS_SP CACHE TLB CPI BRANCH DATA)
 fi
 AURORA_PROFILER_CONFIGS=("${AURORA_LIKWID_GROUPS[@]}")
 
-# Hardware performance group, cores to count on, and timeline interval
+# Hardware performance group to count, and the core pool to split between ranks
 : ${AURORA_LIKWID_GROUP:=${AURORA_PROFILER_CONFIG:-MEM}}
 # Core pool, split between the ranks by the shim; must hold at least one core
 # per rank (LULESH runs 8 ranks, the other benchmarks run 4)
 : ${AURORA_LIKWID_CORES:=0-7}
-: ${AURORA_LIKWID_INTERVAL:=200ms}
 
 # One process per counted core, split out of the core pool by the rank shim
 : ${AURORA_PROFILER_PROCS:=4}
@@ -56,7 +58,7 @@ function ath_profiler_wrap(){
 }
 
 function ath_profiler_rank_shim(){
-    # Counts one MPI rank with likwid-perfctr, recording its timeline
+    # Counts one MPI rank with likwid-perfctr, writing its CSV report
     # $1 - Trace directory for this job, then "--", then the application and its args
     local ATH_TRACE_DIR=$1
     shift
@@ -65,6 +67,11 @@ function ath_profiler_rank_shim(){
     fi
     local ATH_RANK=${OMPI_COMM_WORLD_RANK:-${PMI_RANK:-0}}
     local ATH_NRANKS=${OMPI_COMM_WORLD_SIZE:-${PMI_SIZE:-1}}
+    # DRAM channel counters are per socket and can be held by one process only.
+    # Rank 0 counts them for the whole socket; the other ranks run unmeasured.
+    if [[ "${AURORA_LIKWID_GROUP}" == "MEM" && "${ATH_RANK}" != "0" ]]; then
+        exec "$@"
+    fi
     local -a ATH_CORE_POOL=(${(f)"$(_ath_likwid_core_list ${AURORA_LIKWID_CORES})"})
     local ATH_POOL=${#ATH_CORE_POOL}
     if (( ATH_NRANKS > ATH_POOL )); then
@@ -73,7 +80,7 @@ function ath_profiler_rank_shim(){
         return 1
     fi
     # Each rank counts its own slice of the pool, so no two ranks open the same
-    # counters. With one rank this is the whole pool, as before.
+    # counters. With one rank this is the whole pool.
     local ATH_BASE=$(( ATH_POOL / ATH_NRANKS ))
     local ATH_REM=$(( ATH_POOL % ATH_NRANKS ))
     local ATH_COUNT=$(( ATH_BASE + (ATH_RANK < ATH_REM ? 1 : 0) ))
@@ -84,17 +91,9 @@ function ath_profiler_rank_shim(){
     export OMP_NUM_THREADS="${AURORA_LIKWID_THREADS:-${ATH_COUNT}}"
     local ATH_RANK_DIR="${ATH_TRACE_DIR}/rank${ATH_RANK}"
     mkdir -p "${ATH_RANK_DIR}" || return 1
-    # LIKWID prints the column header to stdout, so record it from a trivial run
-    likwid-perfctr -C "${ATH_CORES}" -g "${AURORA_LIKWID_GROUP}" \
-        -t "${AURORA_LIKWID_INTERVAL}" -- /bin/true 2>&1 \
-        | grep '^# GID' > "${ATH_RANK_DIR}/timeline_${AURORA_LIKWID_GROUP}.header"
-    # Timeline rows repeat each metric per counted CPU, in this order
-    print -r -- "${ATH_CORES}" \
-        > "${ATH_RANK_DIR}/timeline_${AURORA_LIKWID_GROUP}.cores"
-    exec 2>"${ATH_RANK_DIR}/timeline_${AURORA_LIKWID_GROUP}.txt"
     exec likwid-perfctr -C "${ATH_CORES}" \
         -g "${AURORA_LIKWID_GROUP}" \
-        -t "${AURORA_LIKWID_INTERVAL}" \
+        -O -o "${ATH_RANK_DIR}/${AURORA_LIKWID_GROUP}.csv" \
         -- "$@"
 }
 

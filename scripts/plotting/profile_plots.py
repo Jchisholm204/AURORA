@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""Figures for the application characterisation (LIKWID, mpiP, DynamoRIO).
+
+Reads only results/<version>/profile_csv/ (see profile_data.py). Each figure is a
+single plot for one series (baseline, AURORA checkpoint, AURORA restore) and is
+written with the table it plots, as a CSV next to it:
+  profile_plots/likwid/   ops_by_app_<series>.png, arithmetic_intensity_<series>.png,
+                          load_store_counts_<series>.png, ipc_<series>.png,
+                          memory_used_<series>.png, load_store_ratio_<series>.png
+  profile_plots/mpi/      mpi_time_share_<series>.png, mpi_calls_<bench>_<series>.png,
+                          mpi_calls_across_apps_<series>.png,
+                          mpi_messages_<series>.png, mpi_bytes_<series>.png,
+                          mpi_message_size_<series>.png
+  profile_plots/dynamorio/heatmap_page_accesses_<bench>_<series>.png
+"""
+
+import os
+import sys
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from profile_data import (  # noqa: E402
+    BENCH_LABELS, BENCHES, DRAM_BYTES_PER_COUNT, EVENT_BRANCH, EVENT_CYCLES,
+    EVENT_DRAM_CHANNEL_0, EVENT_DRAM_CHANNEL_1, EVENT_FLOPS, EVENT_FLOPS_SP,
+    EVENT_INSTRUCTIONS, EVENT_LOADS, EVENT_STORES, FIG_SIZE, FONT_SIZE_AXIS_LABELS,
+    FONT_SIZE_TITLE, OUTPUT_DIR, SERIES, apply_publication_styles, app_key,
+    dynamorio_footprint_bytes, dynamorio_pages, likwid_events, mpip_callsites,
+    mpip_messages, mpip_time)
+
+HEATMAP_CMAP = "magma"
+CALLS_PER_APP = 10
+
+
+def bench_labels():
+    return [BENCH_LABELS[bench] for bench in BENCHES]
+
+
+def series_app(series, bench):
+    return app_key(bench, series.variant)
+
+
+def save_plot(fig, area, filename, table):
+    """Writes the figure to profile_plots/<area>/<filename> and its table as a CSV."""
+    folder = os.path.join(OUTPUT_DIR, area)
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, filename)
+    fig.savefig(path, dpi=300)
+    table.to_csv(os.path.splitext(path)[0] + ".csv", index=False)
+    plt.close(fig)
+    print(f"Saved {path}")
+
+
+def grouped_bars(area, filename, title, ylabel, categories, groups, note=None):
+    """groups: list of (label, colour, values), one bar per group in each category."""
+    fig, ax = plt.subplots(figsize=FIG_SIZE, layout="constrained")
+    x = np.arange(len(categories))
+    width = 0.8 / len(groups)
+    for index, (label, colour, values) in enumerate(groups):
+        offset = (index - (len(groups) - 1) / 2) * width
+        ax.bar(x + offset, np.asarray(values, dtype=float), width=width, label=label, color=colour)
+    ax.set_xticks(x)
+    ax.set_xticklabels(categories)
+    ax.set_ylabel(ylabel, fontsize=FONT_SIZE_AXIS_LABELS)
+    ax.set_title(title, fontsize=FONT_SIZE_TITLE)
+    ax.grid(axis="y", alpha=0.3)
+    if len(groups) > 1:
+        ax.legend()
+    if note:
+        fig.text(0.01, 0.01, note, fontsize=9)
+    table = pd.DataFrame({"app": categories, **{label: values for label, _, values in groups}})
+    save_plot(fig, area, filename, table)
+
+
+def barh_calls(area, filename, title, groups, calls, note=None):
+    """Horizontal bars of share of MPI time per MPI call. groups: (label, colour, shares)."""
+    fig, ax = plt.subplots(figsize=(9, max(4, 0.5 * len(calls) + 2)), layout="constrained")
+    y = np.arange(len(calls))
+    height = 0.8 / len(groups)
+    for index, (label, colour, shares) in enumerate(groups):
+        offset = (index - (len(groups) - 1) / 2) * height
+        ax.barh(y + offset, shares, height=height, label=label, color=colour)
+    ax.set_yticks(y)
+    ax.set_yticklabels(calls)
+    ax.invert_yaxis()
+    ax.set_xlabel("Share of MPI time (%)", fontsize=FONT_SIZE_AXIS_LABELS)
+    ax.set_title(title, fontsize=FONT_SIZE_TITLE)
+    ax.grid(axis="x", alpha=0.3)
+    if len(groups) > 1:
+        ax.legend()
+    if note:
+        fig.text(0.01, 0.01, note, fontsize=9)
+    table = pd.DataFrame({"call": calls, **{label: values for label, _, values in groups}})
+    save_plot(fig, area, filename, table)
+
+
+# ==========================================
+# LIKWID
+# ==========================================
+
+OPS = [
+    ("Branch", EVENT_BRANCH, "#8c564b"),
+    ("FP ops (FLOPS_DP run)", EVENT_FLOPS, "#1f77b4"),
+    ("FP ops (FLOPS_SP run)", EVENT_FLOPS_SP, "#17becf"),
+    ("Loads", EVENT_LOADS, "#2ca02c"),
+    ("Stores", EVENT_STORES, "#d62728"),
+]
+
+
+def figure_ops(series):
+    groups = []
+    for label, event, colour in OPS:
+        values = [likwid_events(series_app(series, b), event, series.pass_name) / 1e9
+                  for b in BENCHES]
+        groups.append((label, colour, values))
+    grouped_bars("likwid", f"ops_by_app_{series.slug}.png",
+                 f"Operation counts: {series.label}", "Events (billions)",
+                 bench_labels(), groups)
+
+
+def arithmetic_intensity(app, pass_name):
+    """FP ops per byte moved to DRAM (rank 0 holds the socket's DRAM counters)."""
+    flops = likwid_events(app, EVENT_FLOPS, pass_name)
+    counts = (likwid_events(app, EVENT_DRAM_CHANNEL_0, pass_name)
+              + likwid_events(app, EVENT_DRAM_CHANNEL_1, pass_name))
+    if not np.isfinite(counts) or counts <= 0:
+        return float("nan")
+    return flops / (counts * DRAM_BYTES_PER_COUNT)
+
+
+def figure_arithmetic_intensity(series):
+    values = [arithmetic_intensity(series_app(series, b), series.pass_name) for b in BENCHES]
+    grouped_bars("likwid", f"arithmetic_intensity_{series.slug}.png",
+                 f"Arithmetic intensity: {series.label}", "FP ops per DRAM byte",
+                 bench_labels(), [(series.label, series.color, values)])
+
+
+def figure_load_store_counts(series):
+    loads = [likwid_events(series_app(series, b), EVENT_LOADS, series.pass_name) / 1e9
+             for b in BENCHES]
+    stores = [likwid_events(series_app(series, b), EVENT_STORES, series.pass_name) / 1e9
+              for b in BENCHES]
+    grouped_bars("likwid", f"load_store_counts_{series.slug}.png",
+                 f"Full load and store counts: {series.label}", "Events (billions)",
+                 bench_labels(),
+                 [("Loads", series.color, loads), ("Stores", "#d62728", stores)])
+
+
+def instructions_per_cycle(app, pass_name):
+    instructions = likwid_events(app, EVENT_INSTRUCTIONS, pass_name)
+    cycles = likwid_events(app, EVENT_CYCLES, pass_name)
+    return instructions / cycles if cycles else float("nan")
+
+
+def load_store_ratio(app, pass_name):
+    stores = likwid_events(app, EVENT_STORES, pass_name)
+    return likwid_events(app, EVENT_LOADS, pass_name) / stores if stores else float("nan")
+
+
+def memory_used_mib(app, pass_name):
+    return dynamorio_footprint_bytes(app, pass_name) / 2 ** 20
+
+
+def figure_ipc(series):
+    values = [instructions_per_cycle(series_app(series, b), series.pass_name) for b in BENCHES]
+    grouped_bars("likwid", f"ipc_{series.slug}.png", f"Instructions per cycle: {series.label}",
+                 "Instructions per cycle", bench_labels(), [(series.label, series.color, values)])
+
+
+def figure_memory_used(series):
+    values = [memory_used_mib(series_app(series, b), series.pass_name) for b in BENCHES]
+    grouped_bars("likwid", f"memory_used_{series.slug}.png",
+                 f"Memory used: {series.label}",
+                 "Distinct pages x page size (MiB)", bench_labels(),
+                 [(series.label, series.color, values)])
+
+
+def figure_load_store_ratio(series):
+    values = [load_store_ratio(series_app(series, b), series.pass_name) for b in BENCHES]
+    grouped_bars("likwid", f"load_store_ratio_{series.slug}.png",
+                 f"Load to store ratio: {series.label}", "Loads / stores", bench_labels(),
+                 [(series.label, series.color, values)])
+
+
+# ==========================================
+# mpiP
+# ==========================================
+
+def mpi_share_of_time(app, pass_name):
+    time = mpip_time(app, pass_name)
+    if time is None or time.empty:
+        return float("nan")
+    return float(time.loc[time["task"].astype(str) == "*", "mpi_pct"].mean())
+
+
+def figure_mpi_time_share(series):
+    values = [mpi_share_of_time(series_app(series, b), series.pass_name) for b in BENCHES]
+    grouped_bars("mpi", f"mpi_time_share_{series.slug}.png",
+                 f"MPI share of application time: {series.label}",
+                 "MPI time (% of application time)", bench_labels(),
+                 [(series.label, series.color, values)])
+
+
+def call_shares(app, pass_name):
+    """MPI call -> share of MPI time, summed over mpiP's top twenty call sites."""
+    sites = mpip_callsites(app, pass_name)
+    if sites is None or sites.empty:
+        return pd.Series(dtype=float)
+    return sites.groupby("call")["mpi_pct"].sum().sort_values(ascending=False)
+
+
+def figure_calls_per_app(series):
+    for bench in BENCHES:
+        shares = call_shares(series_app(series, bench), series.pass_name)
+        calls = list(shares.index[:CALLS_PER_APP])
+        values = [float(shares[call]) for call in calls]
+        barh_calls("mpi", f"mpi_calls_{bench}_{series.slug}.png",
+                   f"MPI calls, {BENCH_LABELS[bench]}: {series.label}",
+                   [(series.label, series.color, values)], calls,
+                   note="mpiP top twenty call sites only.")
+
+
+def figure_calls_across_apps(series):
+    shares = {bench: call_shares(series_app(series, bench), series.pass_name)
+              for bench in BENCHES}
+    calls = sorted({call for share in shares.values() for call in share.index})
+    groups = []
+    palette = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728"]
+    for colour, bench in zip(palette, BENCHES):
+        groups.append((BENCH_LABELS[bench], colour,
+                       [float(shares[bench].get(call, 0.0)) for call in calls]))
+    barh_calls("mpi", f"mpi_calls_across_apps_{series.slug}.png",
+               f"MPI calls across applications: {series.label}", groups, calls,
+               note="mpiP top twenty call sites only.")
+
+
+def message_stats(app, pass_name):
+    messages = mpip_messages(app, pass_name)
+    if messages is None or messages.empty:
+        return float("nan"), float("nan"), float("nan")
+    count = float(messages["count"].sum())
+    total = float(messages["total_bytes"].sum())
+    return count, total, (total / count if count else float("nan"))
+
+
+def figure_messages(series):
+    stats = [message_stats(series_app(series, b), series.pass_name) for b in BENCHES]
+    counts = [s[0] for s in stats]
+    megabytes = [s[1] / 1e6 for s in stats]
+    kilobytes = [s[2] / 1e3 for s in stats]
+    note = "mpiP top twenty call sites per table."
+    grouped_bars("mpi", f"mpi_messages_{series.slug}.png",
+                 f"Messages sent: {series.label}", "Messages sent", bench_labels(),
+                 [(series.label, series.color, counts)], note=note)
+    grouped_bars("mpi", f"mpi_bytes_{series.slug}.png",
+                 f"Bytes sent: {series.label}", "Bytes sent (MB)", bench_labels(),
+                 [(series.label, series.color, megabytes)], note=note)
+    grouped_bars("mpi", f"mpi_message_size_{series.slug}.png",
+                 f"Average message size: {series.label}", "Average message size (KB)",
+                 bench_labels(), [(series.label, series.color, kilobytes)], note=note)
+
+
+# ==========================================
+# DynamoRIO page accesses
+# ==========================================
+
+def page_heatmap(table, title, path):
+    """One row per distinct page, ordered by address; one column per time chunk."""
+    pages = np.sort(table["page"].unique())
+    page_rank = pd.Series(np.arange(len(pages)), index=pages)
+    chunks = int(table["chunk"].max()) + 1
+    grid = np.zeros((len(pages), chunks))
+    rank = table["page"].map(page_rank).astype(int).values
+    np.add.at(grid, (rank, table["chunk"].astype(int).values), table["accesses"].values)
+
+    fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
+    image = ax.imshow(np.log10(grid + 1), aspect="auto", origin="lower",
+                      cmap=HEATMAP_CMAP, interpolation="nearest")
+    ax.grid(False)
+    colorbar = fig.colorbar(image, ax=ax)
+    colorbar.set_label("Accesses (log10)", fontsize=FONT_SIZE_AXIS_LABELS)
+    ax.set_xlabel("Time chunk (1M memory references)", fontsize=FONT_SIZE_AXIS_LABELS)
+    ax.set_ylabel(f"Page rank by address ({len(pages)} pages)", fontsize=FONT_SIZE_AXIS_LABELS)
+    ax.set_title(title, fontsize=FONT_SIZE_TITLE)
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fig.savefig(path, dpi=300)
+    plt.close(fig)
+
+    # Long form, nonzero cells only: page_rank, page, chunk, accesses
+    cells = (table.assign(page_rank=table["page"].map(page_rank).astype(int))
+             .groupby(["page_rank", "page", "chunk"], as_index=False)["accesses"].sum()
+             .sort_values(["page_rank", "chunk"]))
+    cells.to_csv(os.path.splitext(path)[0] + ".csv", index=False)
+    print(f"Saved {path}")
+
+
+def figure_page_heatmaps(series):
+    for bench in BENCHES:
+        table = dynamorio_pages(series_app(series, bench), series.pass_name)
+        if table is None or table.empty:
+            continue
+        title = f"Page accesses: {BENCH_LABELS[bench]} ({series.label})"
+        path = os.path.join(OUTPUT_DIR, "dynamorio",
+                            f"heatmap_page_accesses_{bench}_{series.slug}.png")
+        page_heatmap(table, title, path)
+
+
+def main():
+    apply_publication_styles()
+    for series in SERIES:
+        figure_ops(series)
+        figure_arithmetic_intensity(series)
+        figure_load_store_counts(series)
+        figure_ipc(series)
+        figure_memory_used(series)
+        figure_load_store_ratio(series)
+        figure_mpi_time_share(series)
+        figure_calls_per_app(series)
+        figure_calls_across_apps(series)
+        figure_messages(series)
+        figure_page_heatmaps(series)
+
+
+if __name__ == "__main__":
+    main()

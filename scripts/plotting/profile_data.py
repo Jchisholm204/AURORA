@@ -1,382 +1,171 @@
-"""Shared loading, aggregation and styling for the profiler plots.
+#!/usr/bin/env python3
+"""Loads the collected profiler CSVs for the plotting scripts.
 
-Collected data lives in <results>/profile_csv/<application>/, one folder per
-application variant (heatdis_orig, lulesh_aurora, ...). Each folder holds one
-CSV per profiler table, written by the collection scripts:
+Data flow (each stage reads only the output of the stage before it):
+  benchmarks              results/<version>/<bench>_<variant>_{likwid,mpip,dynamorio}/
+  collection scripts  ->  results/<version>/profile_csv/<bench>_<variant>/
+  profile_data.py     ->  pandas tables used by profile_plots.py
+  profile_plots.py    ->  results/<version>/profile_plots/<figure>.png + <figure>.csv
 
-  likwid_summary.csv   likwid_timeline.csv
-  dr_summary.csv       dr_pages.csv      dr_reuse.csv
-  mpip_time.csv        mpip_aggregate.csv  mpip_messages.csv
-
-A plot names a list of applications and a statistic from STATISTICS; the
-registry maps the statistic to its file, column and aggregation, so the same
-selector drives the bar, line and heatmap scripts.
+Application variants are named <bench>_<variant>, with variant "aurora" for the
+AURORA build and "orig" for the baseline.
 """
 
 import os
 import sys
+from collections import namedtuple
 
 import matplotlib
-import pandas as pd
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-import seaborn as sns  # noqa: E402
-from matplotlib.ticker import MaxNLocator  # noqa: E402
+import pandas as pd  # noqa: E402
 
 # ==========================================
-# CONFIGURATION - Adjust parameters here
+# CONFIGURATION
 # ==========================================
-TESTS_VERSION = "0.0.5"
-RESULTS_DIR = f"./results/{TESTS_VERSION}"
-CSV_DIR = f"{RESULTS_DIR}/profile_csv"
-OUTPUT_DIR = f"{RESULTS_DIR}/profile_plots"
+# Same results folder as the benchmarks and collectors (AURORA_LOG_DIR in scripts/env.sh)
+RESULTS_DIR = os.environ.get("AURORA_LOG_DIR", "results/0.0.5")
+CSV_DIR = os.path.join(RESULTS_DIR, "profile_csv")
+OUTPUT_DIR = os.path.join(RESULTS_DIR, "profile_plots")
 
-# Show the title on every figure
-SHOW_TITLE = True
+BENCHES = ["heatdis", "lulesh", "amg", "minivite"]
+VARIANTS = ["orig", "aurora"]
+VARIANT_LABELS = {"orig": "Baseline", "aurora": "AURORA"}
+BENCH_LABELS = {"heatdis": "Heat dist.", "lulesh": "LULESH", "amg": "AMG", "minivite": "miniVite"}
+VARIANT_COLORS = {"orig": "#7f7f7f", "aurora": "#1f77b4"}
 
-# High-contrast publication palette and markers
-CUSTOM_PALETTE = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#17becf", "#8c564b"]
-CUSTOM_MARKERS = ["o", "D", "^", "s", "*", "P", "v", "X"]
+# One plotted series per figure: a variant and the pass (checkpoint or restore) of its run.
+# slug names the files, label names the legend.
+Series = namedtuple("Series", "slug variant pass_name label color")
+SERIES = [
+    Series("orig", "orig", "checkpoint", "Baseline", "#7f7f7f"),
+    Series("aurora", "aurora", "checkpoint", "AURORA", "#1f77b4"),
+    Series("aurora_restore", "aurora", "restore", "AURORA restore", "#ff7f0e"),
+]
 
-# VISUAL CONFIGURATION (Paper-Ready Sizing)
-FIG_SIZE = (8, 4)
-FIG_SIZE_BAR = (10, 5)
-FIG_SIZE_LINE = (9, 5)
-FONT_SIZE_AXIS_LABELS = 16
-FONT_SIZE_TICKS = 14
-FONT_SIZE_TITLE = 16
-FONT_SIZE_LEGEND = 12
+FIG_SIZE = (11, 5)
+FONT_SIZE_AXIS_LABELS = 14
+FONT_SIZE_TICKS = 12
+FONT_SIZE_TITLE = 15
+FONT_SIZE_LEGEND = 11
 DPI = 300
-# ==========================================
 
-BENCH_LABELS = {
-    "heatdis": "Heatdis",
-    "lulesh": "LULESH",
-    "amg": "AMG",
-    "minivite": "miniVite",
-}
-VARIANT_LABELS = {"orig": "Baseline", "aurora": "AURORA", "veloc": "VELOC"}
-PASS_ORDER = ["checkpoint", "restore"]
-
-# Statistics a chart can select. `agg` collapses the per-core/per-rank rows of
-# one run: counts and rates add up, ratios and per-instruction values average.
-# `scale` converts the stored column into the unit shown on the axis.
-STATISTICS = {
-    "cpi": {"source": "likwid", "group": "CPI", "column": "cpi",
-            "agg": "mean", "label": "CPI", "fmt": ".2f"},
-    "ipc": {"source": "likwid", "group": "CPI", "column": "ipc",
-            "agg": "mean", "label": "IPC", "fmt": ".2f"},
-    "flops_dp": {"source": "likwid", "group": "FLOPS_DP", "column": "dp_mflop_s",
-                 "agg": "sum", "label": "DP MFLOP/s", "fmt": ".0f"},
-    "memory_bandwidth": {"source": "likwid", "group": "MEM",
-                         "column": "memory_bandwidth_mbytes_s",
-                         "agg": "sum", "label": "Memory bandwidth", "unit": "MB/s",
-                         "fmt": ".0f"},
-    "cache_miss_ratio": {"source": "likwid", "group": "CACHE",
-                         "column": "data_cache_miss_ratio",
-                         "agg": "mean", "label": "Data cache miss ratio",
-                         "fmt": ".3f"},
-    "branch_misprediction": {"source": "likwid", "group": "BRANCH",
-                             "column": "branch_misprediction_ratio",
-                             "agg": "mean", "label": "Branch misprediction ratio",
-                             "fmt": ".3f"},
-    "dram_volume": {"source": "likwid", "group": "MEM",
-                    "column": "memory_data_volume_gbytes",
-                    "agg": "sum", "label": "Memory data volume", "unit": "GB",
-                    "fmt": ".2f"},
-    "dtlb_miss_ratio": {"source": "likwid", "group": "TLB",
-                        "column": "l1_dtlb_miss_ratio",
-                        "agg": "mean", "label": "L1 DTLB miss ratio", "fmt": ".4f"},
-    "memory_references": {"source": "dr", "table": "summary",
-                          "column": "total_refs", "agg": "sum",
-                          "label": "Memory references", "unit": "millions",
-                          "scale": 1e-6, "fmt": ".0f"},
-    "working_set": {"source": "dr", "table": "summary",
-                    "column": "pages", "agg": "sum",
-                    "label": "Pages touched", "fmt": ".0f"},
-    "mpi_time": {"source": "mpip", "table": "time", "rank": "*",
-                 "column": "mpi_pct", "agg": "mean",
-                 "label": "MPI time", "unit": "%", "fmt": ".1f"},
-    "mpi_bytes": {"source": "mpip", "table": "messages", "rank": "*",
-                  "column": "sum_bytes", "agg": "sum",
-                  "label": "Data sent", "unit": "MB", "scale": 1e-6, "fmt": ".1f"},
-}
+# Raw events behind each plotted quantity, as LIKWID names them on this CPU
+EVENT_BRANCH = ("BRANCH", "RETIRED_BRANCH_INSTR")
+# Zen 2 has no single/double precision split: both groups count all FP ops in the same
+# event, so each run gives total FP ops. The run-to-run difference is measurement noise.
+EVENT_FLOPS = ("FLOPS_DP", "RETIRED_SSE_AVX_FLOPS_ALL")
+EVENT_FLOPS_SP = ("FLOPS_SP", "RETIRED_SSE_AVX_FLOPS_ALL")
+EVENT_LOADS = ("DATA", "LS_DISPATCH_LOADS")
+EVENT_STORES = ("DATA", "LS_DISPATCH_STORES")
+EVENT_INSTRUCTIONS = ("CPI", "RETIRED_INSTRUCTIONS")
+EVENT_CYCLES = ("CPI", "CPU_CLOCKS_UNHALTED")
+EVENT_DRAM_CHANNEL_0 = ("MEM", "DRAM_CHANNEL_0")
+EVENT_DRAM_CHANNEL_1 = ("MEM", "DRAM_CHANNEL_1")
+# One DRAM channel count is one 64-byte transfer. LIKWID's derived "Memory data
+# volume" metric applies an extra channel factor that gives ~74 GB/s on this
+# two-channel machine, so the raw counts are used instead.
+DRAM_BYTES_PER_COUNT = 64
 
 
 def apply_publication_styles():
-    """Sets global matplotlib parameters for publication-ready legibility."""
     plt.rcParams.update({
-        'font.size': FONT_SIZE_TICKS,
-        'axes.labelsize': FONT_SIZE_AXIS_LABELS,
-        'axes.titlesize': FONT_SIZE_TITLE,
-        'xtick.labelsize': FONT_SIZE_TICKS,
-        'ytick.labelsize': FONT_SIZE_TICKS,
-        'legend.fontsize': FONT_SIZE_LEGEND,
-        'figure.autolayout': False
+        "font.size": FONT_SIZE_TICKS,
+        "axes.labelsize": FONT_SIZE_AXIS_LABELS,
+        "axes.titlesize": FONT_SIZE_TITLE,
+        "xtick.labelsize": FONT_SIZE_TICKS,
+        "ytick.labelsize": FONT_SIZE_TICKS,
+        "legend.fontsize": FONT_SIZE_LEGEND,
     })
 
 
-def set_title(ax, title):
-    if SHOW_TITLE:
-        ax.set_title(title, fontsize=FONT_SIZE_TITLE)
+def app_key(bench, variant):
+    return f"{bench}_{variant}"
 
 
-def split_app(app):
-    """Benchmark and variant of an application name, e.g. heatdis_aurora."""
-    bench, variant = str(app).rsplit("_", 1)
-    return bench, variant
-
-
-def bench_label(bench):
-    return BENCH_LABELS.get(bench, str(bench).capitalize())
-
-
-def run_label(app, ptag):
-    """Baseline, AURORA checkpoint or AURORA restore, without the benchmark."""
-    _, variant = split_app(app)
-    if variant == "orig":
-        return "Baseline"
-    return f"{VARIANT_LABELS.get(variant, variant)} {ptag}"
-
-
-def series_label(app, ptag):
-    """Legend label for one application pass, including the benchmark."""
-    bench, variant = split_app(app)
-    if variant == "orig":
-        return f"{bench_label(bench)} baseline"
-    return f"{bench_label(bench)} {VARIANT_LABELS.get(variant, variant)} {ptag}"
-
-
-def ylabel(spec):
-    unit = spec.get("unit")
-    return f"{spec['label']} ({unit})" if unit else spec["label"]
-
-
-def csv_path(app, profiler, table):
-    return os.path.join(CSV_DIR, app, f"{profiler}_{table}.csv")
-
-
-def load(app, profiler, table):
-    """One application's table, with an `app` column added."""
-    path = csv_path(app, profiler, table)
+def read_profile_csv(app, name):
+    """One CSV from profile_csv/<app>/, or None when the profiler produced none."""
+    path = os.path.join(CSV_DIR, app, name)
     if not os.path.exists(path):
         print(f"Warning: missing {path}", file=sys.stderr)
         return None
-    df = pd.read_csv(path)
-    df["app"] = app
-    return df
+    return pd.read_csv(path)
 
 
-def load_many(apps, profiler, table):
-    """All selected applications' rows of one table, in selector order."""
-    apps = list(dict.fromkeys(apps))
-    frames = [frame for frame in (load(app, profiler, table) for app in apps)
-              if frame is not None]
-    if not frames:
-        return None
-    out = pd.concat(frames, ignore_index=True)
-    out["app"] = pd.Categorical(out["app"], categories=apps, ordered=True)
-    return out
+def likwid_table(app, group):
+    """Rows of likwid_<group>.csv for an application, or None."""
+    return read_profile_csv(app, f"likwid_{group}.csv")
 
 
-def series_order(table):
-    """(application, pass) pairs in selector order, checkpoint before restore."""
-    return list(dict.fromkeys(zip(table["app"].astype(str), table["pass"])))
+def likwid_events(app, event, pass_name="checkpoint"):
+    """Values of one raw event on every counted hardware thread, summed over ranks."""
+    group, name = event
+    table = likwid_table(app, group)
+    if table is None:
+        return float("nan")
+    rows = table[(table["pass"] == pass_name) & (table["table"] == "event")
+                 & (table["name"] == name)]
+    values = pd.to_numeric(rows["value"], errors="coerce").dropna()
+    return float(values.sum()) if len(values) else float("nan")
 
 
-def aggregate_runs(df, spec):
-    """One value per application and pass, plus the label columns charts need."""
-    column = spec["column"]
-    grouped = df.groupby(["app", "pass"], observed=True)[column]
-    values = (grouped.sum(min_count=1) if spec["agg"] == "sum" else grouped.mean())
-    table = values.rename("value").reset_index().dropna(subset=["value"])
-    if table.empty:
-        return None
-    table["benchmark"] = [split_app(app)[0] for app in table["app"]]
-    table["variant"] = [split_app(app)[1] for app in table["app"]]
-    table["series"] = [run_label(app, ptag)
-                       for app, ptag in zip(table["app"], table["pass"])]
-    bench_order = list(dict.fromkeys(split_app(app)[0]
-                                     for app in df["app"].cat.categories))
-    table["benchmark"] = pd.Categorical(table["benchmark"], categories=bench_order,
-                                        ordered=True)
-    return table.sort_values(["app", "pass"], kind="stable")
+def likwid_metric_sum(app, metric, pass_name="checkpoint", rank="0"):
+    """A derived metric summed over the hardware threads of one rank."""
+    group, name = metric
+    table = likwid_table(app, group)
+    if table is None:
+        return float("nan")
+    rows = table[(table["pass"] == pass_name) & (table["table"] == "metric")
+                 & (table["name"] == name) & (table["rank"].astype(str) == rank)]
+    values = pd.to_numeric(rows["value"], errors="coerce").dropna()
+    return float(values.sum()) if len(values) else float("nan")
 
 
-def statistic_table(apps, statistic):
-    """Aggregate of one statistic for every selected application and pass."""
-    spec = STATISTICS[statistic]
-    source = spec["source"]
-    if source == "likwid":
-        df = load_many(apps, "likwid", "summary")
-    elif source == "dr":
-        df = load_many(apps, "dr", spec["table"])
-    else:
-        df = load_many(apps, "mpip", spec["table"])
-    if df is None or df.empty:
-        return None
-    if source == "likwid":
-        df = df[df["group"] == spec["group"]]
-    elif source == "mpip":
-        df = df[df["rank"].astype(str) == spec["rank"]]
-    table = aggregate_runs(df, spec)
+def dynamorio_footprint_bytes(app, pass_name="checkpoint"):
+    """Bytes of distinct pages touched, summed over ranks (pages x page size)."""
+    table = read_profile_csv(app, "dr_summary.csv")
+    if table is None:
+        return float("nan")
+    rows = table[table["pass"] == pass_name]
+    if rows.empty:
+        return float("nan")
+    return float((rows["pages"] * (2 ** rows["page_shift"])).sum())
+
+
+def mpip_time(app, pass_name="checkpoint"):
+    table = read_profile_csv(app, "mpip_time.csv")
     if table is None:
         return None
-    table["value"] = table["value"] * spec.get("scale", 1.0)
-    return table
+    return table[table["pass"] == pass_name]
 
 
-def likwid_timeline_table(apps, statistic):
-    """Per-interval metric, summed or averaged across the ranks and cores."""
-    spec = STATISTICS[statistic]
-    df = load_many(apps, "likwid", "timeline")
-    if df is None or df.empty:
+def mpip_callsites(app, pass_name="checkpoint"):
+    table = read_profile_csv(app, "mpip_callsites.csv")
+    if table is None:
         return None
-    df = df[df["group"] == spec["group"]]
-    column = spec["column"]
-    grouped = df.groupby(["app", "pass", "interval"], observed=True)[column]
-    value = (grouped.sum(min_count=1) if spec["agg"] == "sum" else grouped.mean())
-    elapsed = df.groupby(["app", "pass", "interval"], observed=True)[
-        "total_runtime_s"].mean()
-    table = pd.concat([value.rename("value"), elapsed.rename("elapsed")],
-                      axis=1).reset_index().dropna(subset=["value"])
-    return table.sort_values(["app", "pass", "interval"], kind="stable")
+    return table[table["pass"] == pass_name]
 
 
-def dr_reuse_table(apps):
-    """Cumulative reuse-distance curve of every selected application and pass."""
-    df = load_many(apps, "dr", "reuse")
-    if df is None or df.empty:
+def mpip_messages(app, pass_name="checkpoint"):
+    table = read_profile_csv(app, "mpip_messages.csv")
+    if table is None:
         return None
-    rows = []
-    for (app, ptag), sub in df.groupby(["app", "pass"], observed=True):
-        counts = sub.groupby("log2_refs_since_last_access")["count"].sum().sort_index()
-        if counts.sum() <= 0:
-            continue
-        cumulative = counts.cumsum() / counts.sum()
-        for distance, value in cumulative.items():
-            rows.append({"app": app, "pass": ptag, "distance": distance,
-                         "value": value})
-    return pd.DataFrame(rows) if rows else None
+    return table[table["pass"] == pass_name]
 
 
-def mpip_callsite_table(apps):
-    """Cumulative share of MPI time as callsites are added by decreasing cost."""
-    df = load_many(apps, "mpip", "aggregate")
-    if df is None or df.empty:
+def dynamorio_pages(app, pass_name="checkpoint"):
+    table = read_profile_csv(app, "dr_pages.csv")
+    if table is None:
         return None
-    rows = []
-    for (app, ptag), sub in df.groupby(["app", "pass"], observed=True):
-        per_call = sub.groupby("call")["time_ms"].sum().sort_values(ascending=False)
-        if per_call.sum() <= 0:
-            continue
-        cumulative = per_call.cumsum() / per_call.sum()
-        for position, value in enumerate(cumulative.values, start=1):
-            rows.append({"app": app, "pass": ptag, "position": position,
-                         "value": value})
-    return pd.DataFrame(rows) if rows else None
+    return table[table["pass"] == pass_name]
 
 
-def grouped_bar_data(table, benchmarks, series):
-    """Values of every series at every benchmark, aligned with both orders."""
-    return {name: [float(table[(table["benchmark"].astype(str) == bench)
-                              & (table["series"] == name)]["value"].iloc[0])
-                   if not table[(table["benchmark"].astype(str) == bench)
-                                & (table["series"] == name)].empty else 0.0
-                   for bench in benchmarks]
-            for name in series}
-
-
-def draw_bars(ax, table, spec, legend=True):
-    """Grouped bars: benchmarks on x, one bar per run, or runs on x if only one."""
-    benchmarks = list(dict.fromkeys(table["benchmark"].astype(str)))
-    series = list(dict.fromkeys(table["series"]))
-    values = grouped_bar_data(table, benchmarks, series)
-
-    if len(benchmarks) > 1:
-        labels = [bench_label(bench) for bench in benchmarks]
-        width = 0.8 / max(1, len(series))
-        peak = 0.0
-        for index, name in enumerate(series):
-            offset = (index - (len(series) - 1) / 2) * width
-            ax.bar([i + offset for i in range(len(labels))], values[name],
-                   width=width, color=CUSTOM_PALETTE[index % len(CUSTOM_PALETTE)],
-                   edgecolor="black", label=name)
-            peak = max([peak] + values[name])
-        ax.set_xticks(range(len(labels)))
-        ax.set_xticklabels(labels)
-        ax.set_ylim(0, peak * 1.25 if peak > 0 else 1)
-        if legend:
-            ax.legend(title=None, loc="best")
-    else:
-        peak = 0.0
-        for index, name in enumerate(series):
-            value = values[name][0]
-            ax.bar(index, value, width=0.7,
-                   color=CUSTOM_PALETTE[index % len(CUSTOM_PALETTE)],
-                   edgecolor="black")
-            peak = max(peak, value)
-        ax.set_xticks(range(len(series)))
-        ax.set_xticklabels(series, rotation=15, ha="right")
-        ax.set_ylim(0, peak * 1.15 if peak > 0 else 1)
-    ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
-    ax.set_xlabel("Benchmark" if len(benchmarks) > 1 else "Run",
-                  fontsize=FONT_SIZE_AXIS_LABELS)
-    ax.set_ylabel(ylabel(spec), fontsize=FONT_SIZE_AXIS_LABELS)
-
-
-def bar_chart(apps, statistic, path):
-    """One figure comparing a statistic across the selected applications."""
-    table = statistic_table(apps, statistic)
-    if table is None or table.empty:
-        print(f"No data for {statistic}, skipped", file=sys.stderr)
-        return False
-    spec = STATISTICS[statistic]
-    benchmarks = list(dict.fromkeys(table["benchmark"].astype(str)))
-    sns.set_theme(style="whitegrid")
-    apply_publication_styles()
-    fig, ax = plt.subplots(figsize=FIG_SIZE_BAR if len(benchmarks) > 1 else FIG_SIZE,
-                           layout="constrained")
-    draw_bars(ax, table, spec)
-    set_title(ax, f"{spec['label']} across applications")
-    plt.savefig(path, dpi=DPI)
+def save_figure(fig, path, data=None):
+    """Writes the figure and, when given, the exact table it plots as <figure>.csv."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fig.savefig(path, dpi=DPI)
+    if data is not None:
+        data.to_csv(os.path.splitext(path)[0] + ".csv", index=False)
     plt.close(fig)
-    return True
-
-
-def line_chart(table, path, x, xlabel, ylabel_text, title, ylim=None, step=False):
-    """One line per application pass, over a continuous x axis."""
-    if table is None or table.empty:
-        return False
-    sns.set_theme(style="whitegrid")
-    apply_publication_styles()
-    fig, ax = plt.subplots(figsize=FIG_SIZE_LINE, layout="constrained")
-    for index, (app, ptag) in enumerate(series_order(table)):
-        sub = table[(table["app"].astype(str) == app)
-                    & (table["pass"] == ptag)].sort_values(x)
-        style = {
-            "marker": CUSTOM_MARKERS[index % len(CUSTOM_MARKERS)],
-            "markersize": 5,
-            "linewidth": 2,
-            "color": CUSTOM_PALETTE[index % len(CUSTOM_PALETTE)],
-            "label": series_label(app, ptag),
-        }
-        if step:
-            ax.step(sub[x], sub["value"], where="post", **style)
-        else:
-            ax.plot(sub[x], sub["value"], **style)
-    ax.set_xlabel(xlabel, fontsize=FONT_SIZE_AXIS_LABELS)
-    ax.set_ylabel(ylabel_text, fontsize=FONT_SIZE_AXIS_LABELS)
-    if ylim is not None:
-        ax.set_ylim(*ylim)
-    ax.yaxis.set_major_locator(MaxNLocator(nbins=6))
-    ax.legend(title=None, loc="best")
-    set_title(ax, title)
-    plt.savefig(path, dpi=DPI)
-    plt.close(fig)
-    return True
-
-
-def ensure_output():
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    print(f"Saved {path}")
