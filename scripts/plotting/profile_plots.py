@@ -4,7 +4,8 @@
 Reads only results/<version>/profile_csv/ (see profile_data.py). Each figure is a
 single plot for one series (baseline, AURORA checkpoint, AURORA restore) and is
 written with the table it plots, as a CSV next to it:
-  profile_plots/likwid/   ops_by_app_<series>.png, arithmetic_intensity_<series>.png,
+  profile_plots/likwid/   ops_by_app_<series>.png, ops_percent_<series>.png,
+                          arithmetic_intensity_<series>.png,
                           memory_bandwidth_<series>.png, dram_traffic_<series>.png,
                           load_store_counts_<series>.png, ipc_<series>.png,
                           memory_used_<series>.png, load_store_ratio_<series>.png
@@ -27,7 +28,8 @@ from profile_data import (  # noqa: E402
     EVENT_DTLB_L1_MISS_L2_HIT, EVENT_DTLB_L2_MISS, EVENT_FLOPS, EVENT_FLOPS_SP,
     EVENT_INSTRUCTIONS, EVENT_LOADS, EVENT_STORES, FIG_SIZE, FONT_SIZE_AXIS_LABELS,
     FONT_SIZE_TITLE, OUTPUT_DIR, SERIES, apply_publication_styles, app_key,
-    bandwidth_intervals, dynamorio_footprint_bytes, dynamorio_pages, likwid_events, mpip_callsites,
+    bandwidth_intervals, dynamorio_footprint_bytes, dynamorio_pages, likwid_events,
+    likwid_events_error, mpip_callsites,
     mpip_messages, mpip_time)
 
 HEATMAP_CMAP = "magma"
@@ -52,24 +54,33 @@ def save_plot(fig, area, filename, table):
     print(f"Saved {path}")
 
 
-def grouped_bars(area, filename, title, ylabel, categories, groups, note=None):
-    """groups: list of (label, colour, values), one bar per group in each category."""
+def grouped_bars(area, filename, title, ylabel, categories, groups, note=None, yscale="linear"):
+    """groups: list of (label, colour, values[, errors]), one bar per group in each category.
+    errors, when given, draws error bars of that height on top of each bar."""
     fig, ax = plt.subplots(figsize=FIG_SIZE, layout="constrained")
     x = np.arange(len(categories))
     width = 0.8 / len(groups)
-    for index, (label, colour, values) in enumerate(groups):
+    table = pd.DataFrame({"app": categories})
+    for index, group in enumerate(groups):
+        label, colour, values = group[:3]
+        errors = np.asarray(group[3], dtype=float) if len(group) > 3 else None
         offset = (index - (len(groups) - 1) / 2) * width
-        ax.bar(x + offset, np.asarray(values, dtype=float), width=width, label=label, color=colour)
+        ax.bar(x + offset, np.asarray(values, dtype=float), width=width, label=label, color=colour,
+               yerr=errors, capsize=3 if errors is not None else 0,
+               error_kw={"elinewidth": 1})
+        table[label] = values
+        if errors is not None:
+            table[f"{label} std"] = errors
     ax.set_xticks(x)
     ax.set_xticklabels(categories)
     ax.set_ylabel(ylabel, fontsize=FONT_SIZE_AXIS_LABELS)
     ax.set_title(title, fontsize=FONT_SIZE_TITLE)
+    ax.set_yscale(yscale)
     ax.grid(axis="y", alpha=0.3)
     if len(groups) > 1:
         ax.legend()
     if note:
         ax.set_xlabel(note, fontsize=9)
-    table = pd.DataFrame({"app": categories, **{label: values for label, _, values in groups}})
     save_plot(fig, area, filename, table)
 
 
@@ -112,10 +123,60 @@ def figure_ops(series):
     for label, event, colour in OPS:
         values = [likwid_events(series_app(series, b), event, series.pass_name) / 1e9
                   for b in BENCHES]
-        groups.append((label, colour, values))
+        errors = [likwid_events_error(series_app(series, b), event, series.pass_name) / 1e9
+                  for b in BENCHES]
+        groups.append((label, colour, values, errors))
     grouped_bars("likwid", f"ops_by_app_{series.slug}.png",
                  f"Operation counts: {series.label}", "Events (billions)",
                  bench_labels(), groups)
+
+
+def figure_ops_percent(series):
+    """Each application's operations as a share of its total, one bar per element.
+
+    The total is Branch + FP ops (FLOPS_DP run) + Loads + Stores. FP ops of the
+    FLOPS_SP run are shown as their own bar against the same total: both FP groups
+    count the same event on this CPU, so the two bars should agree within noise.
+    Error bars are the run-to-run spread of each element, carried through the
+    division (the total's error is taken as independent between elements).
+    """
+    elements = [("Branch", EVENT_BRANCH, ELEMENT_COLORS["Branch"]),
+                ("FP ops (FLOPS_DP run)", EVENT_FLOPS, ELEMENT_COLORS["FP ops (FLOPS_DP run)"]),
+                ("FP ops (FLOPS_SP run)", EVENT_FLOPS_SP, ELEMENT_COLORS["FP ops (FLOPS_SP run)"]),
+                ("Loads", EVENT_LOADS, ELEMENT_COLORS["Loads"]),
+                ("Stores", EVENT_STORES, ELEMENT_COLORS["Stores"])]
+    total_events = [EVENT_BRANCH, EVENT_FLOPS, EVENT_LOADS, EVENT_STORES]
+
+    shares = {label: [] for label, _, _ in elements}
+    errors = {label: [] for label, _, _ in elements}
+    totals, total_errors = [], []
+    for bench in BENCHES:
+        app = series_app(series, bench)
+        values = [likwid_events(app, event, series.pass_name) for event in total_events]
+        spreads = [likwid_events_error(app, event, series.pass_name) for event in total_events]
+        total = float(np.sum(values))
+        total_error = float(np.sqrt(np.sum(np.square(spreads))))
+        totals.append(total)
+        total_errors.append(total_error)
+        for label, event, _ in elements:
+            value = likwid_events(app, event, series.pass_name)
+            spread = likwid_events_error(app, event, series.pass_name)
+            if not np.isfinite(total) or total <= 0:
+                shares[label].append(float("nan"))
+                errors[label].append(float("nan"))
+                continue
+            share = 100 * value / total
+            share_error = 100 * np.sqrt((spread / total) ** 2
+                                        + (value * total_error / total ** 2) ** 2)
+            shares[label].append(share)
+            errors[label].append(share_error)
+
+    groups = [(label, colour, shares[label], errors[label]) for label, _, colour in elements]
+    grouped_bars("likwid", f"ops_percent_{series.slug}.png",
+                 f"Operation mix: {series.label}", "Share of operations (%)", bench_labels(),
+                 groups,
+                 note="Share of Branch + FP ops (FLOPS_DP run) + Loads + Stores. "
+                      "Error bars: run-to-run spread.")
 
 
 def arithmetic_intensity(app, pass_name):
@@ -144,7 +205,7 @@ def figure_load_store_counts(series):
                  f"Full load and store counts: {series.label}", "Events (billions)",
                  bench_labels(),
                  [("Loads", ELEMENT_COLORS["Loads"], loads),
-                  ("Stores", ELEMENT_COLORS["Stores"], stores)])
+                  ("Stores", ELEMENT_COLORS["Stores"], stores)], yscale="log")
 
 
 def instructions_per_cycle(app, pass_name):
@@ -208,7 +269,7 @@ def figure_tlb_misses(series):
                  f"TLB misses: {series.label}", "Misses (millions)", bench_labels(),
                  [("L1 DTLB miss, L2 TLB hit", ELEMENT_COLORS["L1 DTLB miss, L2 TLB hit"], l1),
                   ("L2 DTLB miss (page walk)", ELEMENT_COLORS["L2 DTLB miss (page walk)"], walks)],
-                 note="TLB group, summed over all ranks and hardware threads.")
+                 note="TLB group, summed over all ranks and hardware threads.", yscale="log")
 
 
 def tlb_miss_rate(app, pass_name, event):
@@ -227,7 +288,7 @@ def figure_tlb_miss_rate(series):
                  "Misses per 1000 data cache accesses", bench_labels(),
                  [("L1 DTLB miss, L2 TLB hit", ELEMENT_COLORS["L1 DTLB miss, L2 TLB hit"], l1),
                   ("L2 DTLB miss (page walk)", ELEMENT_COLORS["L2 DTLB miss (page walk)"], walks)],
-                 note="Data cache accesses from the TLB group (same run).")
+                 note="Data cache accesses from the TLB group (same run).", yscale="log")
 
 
 def figure_ipc(series):
@@ -321,7 +382,7 @@ def figure_message_count(series):
     grouped_bars("mpi", f"mpi_message_count_{series.slug}.png",
                  f"Messages sent: {series.label}", "Messages sent", bench_labels(),
                  [(series.label, series.color, counts)],
-                 note="mpiP top twenty call sites per table.")
+                 note="mpiP top twenty call sites per table.", yscale="log")
 
 
 def figure_message_sizes(series):
@@ -387,6 +448,7 @@ def main():
     apply_publication_styles()
     for series in SERIES:
         figure_ops(series)
+        figure_ops_percent(series)
         figure_arithmetic_intensity(series)
         figure_load_store_counts(series)
         figure_ipc(series)

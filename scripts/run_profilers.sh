@@ -48,13 +48,13 @@ PROFILE_MINIVITE_VERTICES='10000'
 # miniWeather: NX cells in x (NX/2 in z) for SIM_TIME simulated seconds.
 # HPL: matrix order N. LAMMPS: fcc unit cells per side (4 atoms each) and timesteps.
 PROFILE_HPCCG_SIZE='128'
-PROFILE_HPCCG_SIZE_DYNAMORIO='8'
+PROFILE_HPCCG_SIZE_DYNAMORIO='17'
 PROFILE_GRAPH500_SIZE='20'
 PROFILE_GRAPH500_SIZE_DYNAMORIO='8'
 PROFILE_MINIWEATHER_SIZE='1000'
-PROFILE_MINIWEATHER_SIZE_DYNAMORIO='16'
+PROFILE_MINIWEATHER_SIZE_DYNAMORIO='64'
 PROFILE_MINIWEATHER_SIM_TIME='10'
-PROFILE_MINIWEATHER_SIM_TIME_DYNAMORIO='0.5'
+PROFILE_MINIWEATHER_SIM_TIME_DYNAMORIO='50'
 PROFILE_HPL_SIZE='16000'
 PROFILE_HPL_SIZE_DYNAMORIO='64'
 PROFILE_HPCG_SIZE='96'
@@ -64,7 +64,7 @@ PROFILE_HPCG_SECONDS_DYNAMORIO='1'
 PROFILE_LAMMPS_SIZE='60'
 PROFILE_LAMMPS_SIZE_DYNAMORIO='4'
 PROFILE_LAMMPS_STEPS='100'
-PROFILE_LAMMPS_STEPS_DYNAMORIO='10'
+PROFILE_LAMMPS_STEPS_DYNAMORIO='200'
 
 # -- Profiler Contract --
 # A profiler module is sourced before its runs. It may fill
@@ -108,13 +108,6 @@ function _ath_submit_heatdis(){
     if [[ $RUN_PROFILE_HEATDIS != "true" ]]; then
         return 0
     fi
-    _ath_profile_job 'heat_distribution_aurora.zsh' '08:00:00' \
-        "heatdis_aurora_${AURORA_PROFILER}" \
-        '1' \
-        "${AURORA_PROFILER_RUNS}" \
-        "${PROFILE_HEATDIS_MEM}" \
-        "${AURORA_PROFILER_PROCS}" \
-        "${PROFILE_BACKEND_THREADS}"
     _ath_profile_job 'heat_distribution.zsh' '08:00:00' \
         "heatdis_orig_${AURORA_PROFILER}" \
         '1' \
@@ -136,14 +129,6 @@ function _ath_submit_lulesh(){
         done
         PROCS=$(( CUBE * CUBE * CUBE ))
     fi
-    _ath_profile_job 'lulesh_aurora.zsh' '08:00:00' \
-        "lulesh_aurora_${AURORA_PROFILER}" \
-        '1' \
-        "${AURORA_PROFILER_RUNS}" \
-        "${PROFILE_LULESH_SIZE}" \
-        "${PROCS}" \
-        "${PROFILE_BACKEND_THREADS}" \
-        "${PROFILE_LULESH_ITERS}"
     _ath_profile_job 'lulesh.zsh' '08:00:00' \
         "lulesh_orig_${AURORA_PROFILER}" \
         '1' \
@@ -157,13 +142,6 @@ function _ath_submit_amg(){
     if [[ $RUN_PROFILE_AMG != "true" ]]; then
         return 0
     fi
-    _ath_profile_job 'amg_aurora.zsh' '08:00:00' \
-        "amg_aurora_${AURORA_PROFILER}" \
-        '1' \
-        "${AURORA_PROFILER_RUNS}" \
-        "${PROFILE_AMG_SIZE}" \
-        "${AURORA_PROFILER_PROCS}" \
-        "${PROFILE_BACKEND_THREADS}"
     _ath_profile_job 'amg.zsh' '08:00:00' \
         "amg_orig_${AURORA_PROFILER}" \
         '1' \
@@ -176,13 +154,6 @@ function _ath_submit_minivite(){
     if [[ $RUN_PROFILE_MINIVITE != "true" ]]; then
         return 0
     fi
-    _ath_profile_job 'minivite_aurora.zsh' '08:00:00' \
-        "minivite_aurora_${AURORA_PROFILER}" \
-        '1' \
-        "${AURORA_PROFILER_RUNS}" \
-        "${PROFILE_MINIVITE_VERTICES}" \
-        "${AURORA_PROFILER_PROCS}" \
-        "${PROFILE_BACKEND_THREADS}"
     _ath_profile_job 'minivite.zsh' '08:00:00' \
         "minivite_orig_${AURORA_PROFILER}" \
         '1' \

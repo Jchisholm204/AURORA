@@ -13,8 +13,9 @@ table is "event" (raw counted events, with their PMC/FIXC counter) or
 tables repeat the same numbers as sum/min/max/avg, so they are skipped.
 
 Every group is measured once per repeated run (the harness runs each LIKWID
-job several times). The value is the mean over those runs, and runs counts
-how many runs contributed to it.
+job several times). The value is the mean over those runs, value_std is its
+sample standard deviation (nan with a single run), and runs counts how many
+runs contributed to it.
 """
 
 import argparse
@@ -23,7 +24,7 @@ import csv
 import re
 from pathlib import Path
 
-FIELDNAMES = ["pass", "rank", "group", "table", "name", "counter", "hwthread", "value", "runs"]
+FIELDNAMES = ["pass", "rank", "group", "table", "name", "counter", "hwthread", "value", "value_std", "runs"]
 HWTHREAD_PATTERN = re.compile(r"^HWThread (\d+)$")
 # Derived metrics dropped from the collected data. Memory data volume applies a
 # channel factor that overstates DRAM traffic on this machine; the raw DRAM channel
@@ -67,7 +68,8 @@ def parse_likwid_csv(path):
             yield group, table, name, counter, int(match.group(1)), fields[index]
 
 
-BANDWIDTH_FIELDNAMES = ["pass", "rank", "interval", "time_s", "event", "hwthread", "value", "runs"]
+BANDWIDTH_FIELDNAMES = ["pass", "rank", "interval", "time_s", "time_s_std", "event", "hwthread",
+                        "value", "value_std", "runs"]
 
 
 def parse_timeline(path, header_path):
@@ -103,7 +105,8 @@ def parse_timeline(path, header_path):
 
 
 def average_rows(rows, keys, fields):
-    """Means of fields over the rows that share the same keys, plus the run count.
+    """Means and sample standard deviations of fields over the rows that share the
+    same keys, plus the run count.
 
     Rows of one key come from different runs of the same job. A field that is not
     a number in any run keeps nan, which the plotting code already ignores.
@@ -121,7 +124,13 @@ def average_rows(rows, keys, fields):
                     values.append(float(member[field]))
                 except (TypeError, ValueError):
                     pass
-            out[field] = sum(values) / len(values) if values else float("nan")
+            mean = sum(values) / len(values) if values else float("nan")
+            if len(values) > 1:
+                spread = (sum((v - mean) ** 2 for v in values) / (len(values) - 1)) ** 0.5
+            else:
+                spread = float("nan")
+            out[field] = mean
+            out[f"{field}_std"] = spread
         out["runs"] = len(members)
         averaged.append(out)
     return averaged

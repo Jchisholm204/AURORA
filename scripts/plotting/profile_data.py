@@ -15,6 +15,7 @@ import os
 import sys
 from collections import namedtuple
 
+import numpy as np
 import matplotlib
 
 matplotlib.use("Agg")
@@ -58,10 +59,10 @@ BENCH_COLORS = {"heatdis": "#1f77b4", "lulesh": "#ff7f0e", "amg": "#2ca02c", "mi
 # One plotted series per figure: a variant and the pass (checkpoint or restore) of its run.
 # slug names the files, label names the legend.
 Series = namedtuple("Series", "slug variant pass_name label color")
+# Only the original (baseline) runs are plotted. The AURORA and VeLoC variants are
+# still collected, but their figures are left out.
 SERIES = [
     Series("orig", "orig", "checkpoint", "Baseline", "#7f7f7f"),
-    Series("aurora", "aurora", "checkpoint", "AURORA", "#1f77b4"),
-    Series("aurora_restore", "aurora", "restore", "AURORA restore", "#ff7f0e"),
 ]
 
 FIG_SIZE = (11, 5)
@@ -131,6 +132,22 @@ def likwid_events(app, event, pass_name="checkpoint"):
                  & (table["name"] == name)]
     values = pd.to_numeric(rows["value"], errors="coerce").dropna()
     return float(values.sum()) if len(values) else float("nan")
+
+
+def likwid_events_error(app, event, pass_name="checkpoint"):
+    """Run-to-run standard deviation of one raw event, summed over ranks and threads.
+
+    The counters of different hardware threads are taken as independent, so their
+    standard deviations add in quadrature. nan when the run count is below two.
+    """
+    group, name = event
+    table = likwid_table(app, group)
+    if table is None or "value_std" not in table.columns:
+        return float("nan")
+    rows = table[(table["pass"] == pass_name) & (table["table"] == "event")
+                 & (table["name"] == name)]
+    spreads = pd.to_numeric(rows["value_std"], errors="coerce").dropna()
+    return float(np.sqrt((spreads ** 2).sum())) if len(spreads) else float("nan")
 
 
 def likwid_metric_sum(app, metric, pass_name="checkpoint", rank="0"):
