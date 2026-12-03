@@ -21,6 +21,10 @@ from pathlib import Path
 
 FIELDNAMES = ["pass", "rank", "group", "table", "name", "counter", "hwthread", "value"]
 HWTHREAD_PATTERN = re.compile(r"^HWThread (\d+)$")
+# Derived metrics dropped from the collected data. Memory data volume applies a
+# channel factor that overstates DRAM traffic on this machine; the raw DRAM channel
+# events are kept and converted by the plotting code instead.
+EXCLUDED_METRICS = {"Memory data volume [GBytes]"}
 
 
 def parse_likwid_csv(path):
@@ -49,12 +53,64 @@ def parse_likwid_csv(path):
             header = fields
             continue
         name = fields[0]
+        if table == "metric" and name in EXCLUDED_METRICS:
+            continue
         counter = fields[1] if table == "event" else ""
         for index, column in enumerate(header):
             match = HWTHREAD_PATTERN.match(column)
             if not match or index >= len(fields):
                 continue
             yield group, table, name, counter, int(match.group(1)), fields[index]
+
+
+BANDWIDTH_FIELDNAMES = ["pass", "rank", "interval", "time_s", "event", "hwthread", "value"]
+
+
+def parse_timeline(path, header_path):
+    """Yields (interval, time_s, event, hwthread, value) from a LIKWID timeline file.
+
+    The header (hardware threads and event names) is read from header_path. Timeline
+    rows are "GID nEvents nCpus timestamp" followed by one value per event and
+    hardware thread (event-major). The application's stderr shares the file, so a
+    line is only taken as a row when its token count matches the header.
+    """
+    events, hwthreads = [], []
+    for line in header_path.read_text(errors="replace").splitlines():
+        if line.startswith("# HWThreads:"):
+            hwthreads = [int(x) for x in line.split(":", 1)[1].split("|") if x.strip()]
+        elif line.startswith("# GID|"):
+            events = line.split("|")[4:]
+    interval = 0
+    for line in path.read_text(errors="replace").splitlines():
+        if events and hwthreads:
+            tokens = re.split(r"[,\s]+", line.strip())
+            expected = 4 + len(events) * len(hwthreads)
+            if len(tokens) != expected:
+                continue
+            try:
+                time_s = float(tokens[3])
+                values = [float(x) for x in tokens[4:]]
+            except ValueError:
+                continue
+            interval += 1
+            for e_index, event in enumerate(events):
+                for t_index, hwthread in enumerate(hwthreads):
+                    yield interval, time_s, event, hwthread, values[e_index * len(hwthreads) + t_index]
+
+
+def collect_bandwidth(variant_dir):
+    rows = []
+    for timeline in sorted(variant_dir.glob("*/rank*/BANDWIDTH_timeline.txt")):
+        run_name = timeline.relative_to(variant_dir).parts[0]
+        pass_name = "restore" if "_restore_" in run_name else "checkpoint"
+        rank = timeline.parent.name[len("rank"):]
+        header = timeline.with_name("BANDWIDTH_header.txt")
+        if not header.exists():
+            continue
+        for interval, time_s, event, hwthread, value in parse_timeline(timeline, header):
+            rows.append({"pass": pass_name, "rank": rank, "interval": interval,
+                         "time_s": time_s, "event": event, "hwthread": hwthread, "value": value})
+    return rows
 
 
 def collect(results_dir, output_dir):
@@ -74,6 +130,13 @@ def collect(results_dir, output_dir):
 
         out = output_dir / bench_variant
         out.mkdir(parents=True, exist_ok=True)
+        bandwidth_rows = collect_bandwidth(variant_dir)
+        if bandwidth_rows:
+            with open(out / "likwid_bandwidth_timeline.csv", "w", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=BANDWIDTH_FIELDNAMES)
+                writer.writeheader()
+                writer.writerows(bandwidth_rows)
+            print(f"{bench_variant}: bandwidth timeline rows={len(bandwidth_rows)}")
         for group, rows in sorted(rows_by_group.items()):
             with open(out / f"likwid_{group}.csv", "w", newline="") as handle:
                 writer = csv.DictWriter(handle, fieldnames=FIELDNAMES)

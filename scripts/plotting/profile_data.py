@@ -35,6 +35,22 @@ VARIANT_LABELS = {"orig": "Baseline", "aurora": "AURORA"}
 BENCH_LABELS = {"heatdis": "Heat dist.", "lulesh": "LULESH", "amg": "AMG", "minivite": "miniVite"}
 VARIANT_COLORS = {"orig": "#7f7f7f", "aurora": "#1f77b4"}
 
+# Element colours: a figure showing several elements uses these in every figure,
+# so each element keeps one colour. They are kept apart from the series colours.
+ELEMENT_COLORS = {
+    "Branch": "#8c564b",
+    "FP ops (FLOPS_DP run)": "#9467bd",
+    "FP ops (FLOPS_SP run)": "#e377c2",
+    "Loads": "#2ca02c",
+    "Stores": "#d62728",
+    "L1 DTLB miss, L2 TLB hit": "#17becf",
+    "L2 DTLB miss (page walk)": "#bcbd22",
+    "Mean": "#333333",
+    "Median": "#8ea8c3",
+    "Peak": "#d9b36c",
+}
+BENCH_COLORS = {"heatdis": "#1f77b4", "lulesh": "#ff7f0e", "amg": "#2ca02c", "minivite": "#d62728"}
+
 # One plotted series per figure: a variant and the pass (checkpoint or restore) of its run.
 # slug names the files, label names the legend.
 Series = namedtuple("Series", "slug variant pass_name label color")
@@ -61,6 +77,9 @@ EVENT_LOADS = ("DATA", "LS_DISPATCH_LOADS")
 EVENT_STORES = ("DATA", "LS_DISPATCH_STORES")
 EVENT_INSTRUCTIONS = ("CPI", "RETIRED_INSTRUCTIONS")
 EVENT_CYCLES = ("CPI", "CPU_CLOCKS_UNHALTED")
+EVENT_DTLB_L1_MISS_L2_HIT = ("TLB", "L1_DTLB_MISS_ANY_L2_HIT")
+EVENT_DTLB_L2_MISS = ("TLB", "L1_DTLB_MISS_ANY_L2_MISS")
+EVENT_DATA_CACHE_ACCESSES = ("TLB", "DATA_CACHE_ACCESSES")
 EVENT_DRAM_CHANNEL_0 = ("MEM", "DRAM_CHANNEL_0")
 EVENT_DRAM_CHANNEL_1 = ("MEM", "DRAM_CHANNEL_1")
 # One DRAM channel count is one 64-byte transfer. LIKWID's derived "Memory data
@@ -120,6 +139,31 @@ def likwid_metric_sum(app, metric, pass_name="checkpoint", rank="0"):
                  & (table["name"] == name) & (table["rank"].astype(str) == rank)]
     values = pd.to_numeric(rows["value"], errors="coerce").dropna()
     return float(values.sum()) if len(values) else float("nan")
+
+
+def bandwidth_intervals(app, pass_name="checkpoint"):
+    """Per-interval DRAM traffic of one run, from the BANDWIDTH timeline.
+
+    Each interval covers the time since the previous LIKWID timestamp. The first
+    interval (startup) and intervals much shorter than the median are dropped.
+    Returns a DataFrame with interval, time_s, dt_s, bytes and gbs, or None.
+    """
+    table = read_profile_csv(app, "likwid_bandwidth_timeline.csv")
+    if table is None:
+        return None
+    rows = table[table["pass"] == pass_name]
+    if rows.empty:
+        return None
+    rows = rows.assign(value=pd.to_numeric(rows["value"], errors="coerce"))
+    per_interval = (rows.groupby(["interval", "time_s"], as_index=False)["value"].sum()
+                    .sort_values("time_s").reset_index(drop=True))
+    per_interval["dt_s"] = per_interval["time_s"].diff()
+    per_interval = per_interval.iloc[1:]
+    per_interval = per_interval[per_interval["dt_s"] >= 0.5 * per_interval["dt_s"].median()]
+    per_interval = per_interval.assign(
+        bytes=per_interval["value"] * DRAM_BYTES_PER_COUNT,
+        gbs=per_interval["value"] * DRAM_BYTES_PER_COUNT / per_interval["dt_s"] / 1e9)
+    return per_interval[["interval", "time_s", "dt_s", "bytes", "gbs"]].reset_index(drop=True)
 
 
 def dynamorio_footprint_bytes(app, pass_name="checkpoint"):

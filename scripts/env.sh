@@ -11,7 +11,7 @@ AURORA_LOG_DIR="results/0.0.5"
 
 # Include FLOPS_SP (single-precision flops) alongside FLOPS_DP (double-precision)
 # This allows analysis of mixed-precision applications; DATA gives loads and stores
-AURORA_LIKWID_GROUPS=(MEM FLOPS_DP FLOPS_SP CACHE TLB CPI BRANCH DATA)
+AURORA_LIKWID_GROUPS=(MEM FLOPS_DP FLOPS_SP CACHE TLB CPI BRANCH DATA BANDWIDTH)
 
 # -- END User Environment Variables -- 
 

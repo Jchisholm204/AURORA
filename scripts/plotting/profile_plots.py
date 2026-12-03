@@ -5,6 +5,7 @@ Reads only results/<version>/profile_csv/ (see profile_data.py). Each figure is 
 single plot for one series (baseline, AURORA checkpoint, AURORA restore) and is
 written with the table it plots, as a CSV next to it:
   profile_plots/likwid/   ops_by_app_<series>.png, arithmetic_intensity_<series>.png,
+                          memory_bandwidth_<series>.png, dram_traffic_<series>.png,
                           load_store_counts_<series>.png, ipc_<series>.png,
                           memory_used_<series>.png, load_store_ratio_<series>.png
   profile_plots/mpi/      mpi_time_share_<series>.png, mpi_calls_<bench>_<series>.png,
@@ -23,11 +24,12 @@ import matplotlib.pyplot as plt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from profile_data import (  # noqa: E402
-    BENCH_LABELS, BENCHES, DRAM_BYTES_PER_COUNT, EVENT_BRANCH, EVENT_CYCLES,
-    EVENT_DRAM_CHANNEL_0, EVENT_DRAM_CHANNEL_1, EVENT_FLOPS, EVENT_FLOPS_SP,
+    BENCH_COLORS, BENCH_LABELS, BENCHES, DRAM_BYTES_PER_COUNT, ELEMENT_COLORS, EVENT_BRANCH, EVENT_CYCLES,
+    EVENT_DATA_CACHE_ACCESSES, EVENT_DRAM_CHANNEL_0, EVENT_DRAM_CHANNEL_1,
+    EVENT_DTLB_L1_MISS_L2_HIT, EVENT_DTLB_L2_MISS, EVENT_FLOPS, EVENT_FLOPS_SP,
     EVENT_INSTRUCTIONS, EVENT_LOADS, EVENT_STORES, FIG_SIZE, FONT_SIZE_AXIS_LABELS,
     FONT_SIZE_TITLE, OUTPUT_DIR, SERIES, apply_publication_styles, app_key,
-    dynamorio_footprint_bytes, dynamorio_pages, likwid_events, mpip_callsites,
+    bandwidth_intervals, dynamorio_footprint_bytes, dynamorio_pages, likwid_events, mpip_callsites,
     mpip_messages, mpip_time)
 
 HEATMAP_CMAP = "magma"
@@ -69,7 +71,7 @@ def grouped_bars(area, filename, title, ylabel, categories, groups, note=None):
     if len(groups) > 1:
         ax.legend()
     if note:
-        fig.text(0.01, 0.01, note, fontsize=9)
+        ax.set_xlabel(note, fontsize=9)
     table = pd.DataFrame({"app": categories, **{label: values for label, _, values in groups}})
     save_plot(fig, area, filename, table)
 
@@ -85,13 +87,12 @@ def barh_calls(area, filename, title, groups, calls, note=None):
     ax.set_yticks(y)
     ax.set_yticklabels(calls)
     ax.invert_yaxis()
-    ax.set_xlabel("Share of MPI time (%)", fontsize=FONT_SIZE_AXIS_LABELS)
+    ax.set_xlabel("Share of MPI time (%)" + (f"\n{note}" if note else ""),
+                  fontsize=FONT_SIZE_AXIS_LABELS)
     ax.set_title(title, fontsize=FONT_SIZE_TITLE)
     ax.grid(axis="x", alpha=0.3)
     if len(groups) > 1:
         ax.legend()
-    if note:
-        fig.text(0.01, 0.01, note, fontsize=9)
     table = pd.DataFrame({"call": calls, **{label: values for label, _, values in groups}})
     save_plot(fig, area, filename, table)
 
@@ -101,11 +102,11 @@ def barh_calls(area, filename, title, groups, calls, note=None):
 # ==========================================
 
 OPS = [
-    ("Branch", EVENT_BRANCH, "#8c564b"),
-    ("FP ops (FLOPS_DP run)", EVENT_FLOPS, "#1f77b4"),
-    ("FP ops (FLOPS_SP run)", EVENT_FLOPS_SP, "#17becf"),
-    ("Loads", EVENT_LOADS, "#2ca02c"),
-    ("Stores", EVENT_STORES, "#d62728"),
+    ("Branch", EVENT_BRANCH, ELEMENT_COLORS["Branch"]),
+    ("FP ops (FLOPS_DP run)", EVENT_FLOPS, ELEMENT_COLORS["FP ops (FLOPS_DP run)"]),
+    ("FP ops (FLOPS_SP run)", EVENT_FLOPS_SP, ELEMENT_COLORS["FP ops (FLOPS_SP run)"]),
+    ("Loads", EVENT_LOADS, ELEMENT_COLORS["Loads"]),
+    ("Stores", EVENT_STORES, ELEMENT_COLORS["Stores"]),
 ]
 
 
@@ -145,7 +146,8 @@ def figure_load_store_counts(series):
     grouped_bars("likwid", f"load_store_counts_{series.slug}.png",
                  f"Full load and store counts: {series.label}", "Events (billions)",
                  bench_labels(),
-                 [("Loads", series.color, loads), ("Stores", "#d62728", stores)])
+                 [("Loads", ELEMENT_COLORS["Loads"], loads),
+                  ("Stores", ELEMENT_COLORS["Stores"], stores)])
 
 
 def instructions_per_cycle(app, pass_name):
@@ -161,6 +163,74 @@ def load_store_ratio(app, pass_name):
 
 def memory_used_mib(app, pass_name):
     return dynamorio_footprint_bytes(app, pass_name) / 2 ** 20
+
+
+def dram_bytes(app, pass_name):
+    """Bytes moved to and from DRAM by the socket during the run (raw channel counts)."""
+    counts = (likwid_events(app, EVENT_DRAM_CHANNEL_0, pass_name)
+              + likwid_events(app, EVENT_DRAM_CHANNEL_1, pass_name))
+    return counts * DRAM_BYTES_PER_COUNT if np.isfinite(counts) else float("nan")
+
+
+def bandwidth_stats(app, pass_name):
+    """Mean, median and peak DRAM bandwidth (GB/s) over the run's timeline intervals."""
+    samples = bandwidth_intervals(app, pass_name)
+    if samples is None or samples.empty:
+        return float("nan"), float("nan"), float("nan")
+    mean = samples["bytes"].sum() / samples["dt_s"].sum() / 1e9
+    return mean, float(samples["gbs"].median()), float(samples["gbs"].max())
+
+
+BANDWIDTH_STATS = [(label, ELEMENT_COLORS[label]) for label in ("Mean", "Median", "Peak")]
+
+
+def figure_memory_bandwidth(series):
+    stats = [bandwidth_stats(series_app(series, b), series.pass_name) for b in BENCHES]
+    groups = [(label, colour, [row[index] for row in stats])
+              for index, (label, colour) in enumerate(BANDWIDTH_STATS)]
+    grouped_bars("likwid", f"memory_bandwidth_{series.slug}.png",
+                 f"Memory bandwidth: {series.label}", "DRAM bandwidth (GB/s)",
+                 bench_labels(), groups,
+                 note="Mean over the run; median and peak of the 100 ms timeline intervals.")
+
+
+def figure_dram_traffic(series):
+    values = [dram_bytes(series_app(series, b), series.pass_name) / 1e9 for b in BENCHES]
+    grouped_bars("likwid", f"dram_traffic_{series.slug}.png",
+                 f"DRAM traffic: {series.label}", "DRAM traffic (GB)",
+                 bench_labels(), [(series.label, series.color, values)],
+                 note="Socket-wide DRAM channel counts x 64 B.")
+
+
+def figure_tlb_misses(series):
+    l1 = [likwid_events(series_app(series, b), EVENT_DTLB_L1_MISS_L2_HIT, series.pass_name) / 1e6
+          for b in BENCHES]
+    walks = [likwid_events(series_app(series, b), EVENT_DTLB_L2_MISS, series.pass_name) / 1e6
+             for b in BENCHES]
+    grouped_bars("likwid", f"tlb_misses_{series.slug}.png",
+                 f"TLB misses: {series.label}", "Misses (millions)", bench_labels(),
+                 [("L1 DTLB miss, L2 TLB hit", ELEMENT_COLORS["L1 DTLB miss, L2 TLB hit"], l1),
+                  ("L2 DTLB miss (page walk)", ELEMENT_COLORS["L2 DTLB miss (page walk)"], walks)],
+                 note="TLB group, summed over all ranks and hardware threads.")
+
+
+def tlb_miss_rate(app, pass_name, event):
+    accesses = likwid_events(app, EVENT_DATA_CACHE_ACCESSES, pass_name)
+    misses = likwid_events(app, event, pass_name)
+    return 1000 * misses / accesses if accesses else float("nan")
+
+
+def figure_tlb_miss_rate(series):
+    l1 = [tlb_miss_rate(series_app(series, b), series.pass_name, EVENT_DTLB_L1_MISS_L2_HIT)
+          for b in BENCHES]
+    walks = [tlb_miss_rate(series_app(series, b), series.pass_name, EVENT_DTLB_L2_MISS)
+             for b in BENCHES]
+    grouped_bars("likwid", f"tlb_miss_rate_{series.slug}.png",
+                 f"TLB misses per data access: {series.label}",
+                 "Misses per 1000 data cache accesses", bench_labels(),
+                 [("L1 DTLB miss, L2 TLB hit", ELEMENT_COLORS["L1 DTLB miss, L2 TLB hit"], l1),
+                  ("L2 DTLB miss (page walk)", ELEMENT_COLORS["L2 DTLB miss (page walk)"], walks)],
+                 note="Data cache accesses from the TLB group (same run).")
 
 
 def figure_ipc(series):
@@ -227,8 +297,8 @@ def figure_calls_across_apps(series):
               for bench in BENCHES}
     calls = sorted({call for share in shares.values() for call in share.index})
     groups = []
-    palette = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728"]
-    for colour, bench in zip(palette, BENCHES):
+    for bench in BENCHES:
+        colour = BENCH_COLORS[bench]
         groups.append((BENCH_LABELS[bench], colour,
                        [float(shares[bench].get(call, 0.0)) for call in calls]))
     barh_calls("mpi", f"mpi_calls_across_apps_{series.slug}.png",
@@ -315,6 +385,10 @@ def main():
         figure_arithmetic_intensity(series)
         figure_load_store_counts(series)
         figure_ipc(series)
+        figure_memory_bandwidth(series)
+        figure_tlb_misses(series)
+        figure_tlb_miss_rate(series)
+        figure_dram_traffic(series)
         figure_memory_used(series)
         figure_load_store_ratio(series)
         figure_mpi_time_share(series)

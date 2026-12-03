@@ -15,8 +15,9 @@
 #   BRANCH               branch instructions and mispredictions
 #   DATA                 loads and stores (load to store ratio)
 #   MEM, CACHE, TLB, CPI memory traffic, cache, TLB and cycle breakdowns
+#   BANDWIDTH            DRAM channel events sampled over time (mean, median, peak bandwidth)
 if [[ -z "${AURORA_LIKWID_GROUPS[*]}" ]]; then
-    AURORA_LIKWID_GROUPS=(MEM FLOPS_DP FLOPS_SP CACHE TLB CPI BRANCH DATA)
+    AURORA_LIKWID_GROUPS=(MEM FLOPS_DP FLOPS_SP CACHE TLB CPI BRANCH DATA BANDWIDTH)
 fi
 AURORA_PROFILER_CONFIGS=("${AURORA_LIKWID_GROUPS[@]}")
 
@@ -69,7 +70,7 @@ function ath_profiler_rank_shim(){
     local ATH_NRANKS=${OMPI_COMM_WORLD_SIZE:-${PMI_SIZE:-1}}
     # DRAM channel counters are per socket and can be held by one process only.
     # Rank 0 counts them for the whole socket; the other ranks run unmeasured.
-    if [[ "${AURORA_LIKWID_GROUP}" == "MEM" && "${ATH_RANK}" != "0" ]]; then
+    if [[ "${AURORA_LIKWID_GROUP}" == (MEM|BANDWIDTH) && "${ATH_RANK}" != "0" ]]; then
         exec "$@"
     fi
     local -a ATH_CORE_POOL=(${(f)"$(_ath_likwid_core_list ${AURORA_LIKWID_CORES})"})
@@ -91,6 +92,22 @@ function ath_profiler_rank_shim(){
     export OMP_NUM_THREADS="${AURORA_LIKWID_THREADS:-${ATH_COUNT}}"
     local ATH_RANK_DIR="${ATH_TRACE_DIR}/rank${ATH_RANK}"
     mkdir -p "${ATH_RANK_DIR}" || return 1
+    if [[ "${AURORA_LIKWID_GROUP}" == "BANDWIDTH" ]]; then
+        # Timeline mode writes rows to stderr and cannot write a file. The DRAM
+        # channel events are counted per interval; the collector keeps only the rows
+        # that match the recorded header.
+        # LIKWID prints the column header to stdout, which the application owns,
+        # so the header is recorded from a trivial run with the same events and cores.
+        likwid-perfctr -C "${ATH_CORES}" \
+            -g "DRAM_CHANNEL_0:DFC0,DRAM_CHANNEL_1:DFC1" \
+            -t "${AURORA_LIKWID_INTERVAL:-100ms}" -O -- /bin/true 2>&1 \
+            | grep -E '^# (HWThreads|GID)' > "${ATH_RANK_DIR}/BANDWIDTH_header.txt"
+        exec 2>"${ATH_RANK_DIR}/BANDWIDTH_timeline.txt"
+        exec likwid-perfctr -C "${ATH_CORES}" \
+            -g "DRAM_CHANNEL_0:DFC0,DRAM_CHANNEL_1:DFC1" \
+            -t "${AURORA_LIKWID_INTERVAL:-100ms}" -O \
+            -- "$@"
+    fi
     exec likwid-perfctr -C "${ATH_CORES}" \
         -g "${AURORA_LIKWID_GROUP}" \
         -O -o "${ATH_RANK_DIR}/${AURORA_LIKWID_GROUP}.csv" \
