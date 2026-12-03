@@ -29,10 +29,12 @@ RESULTS_DIR = os.environ.get("AURORA_LOG_DIR", "results/0.0.5")
 CSV_DIR = os.path.join(RESULTS_DIR, "profile_csv")
 OUTPUT_DIR = os.path.join(RESULTS_DIR, "profile_plots")
 
-BENCHES = ["heatdis", "lulesh", "amg", "minivite"]
+BENCHES = ["heatdis", "lulesh", "amg", "minivite", "hpccg", "graph500", "miniweather", "hpl", "hpcg", "lammps"]
 VARIANTS = ["orig", "aurora"]
 VARIANT_LABELS = {"orig": "Baseline", "aurora": "AURORA"}
-BENCH_LABELS = {"heatdis": "Heat dist.", "lulesh": "LULESH", "amg": "AMG", "minivite": "miniVite"}
+BENCH_LABELS = {"heatdis": "Heat dist.", "lulesh": "LULESH", "amg": "AMG", "minivite": "miniVite",
+                "hpccg": "HPCCG", "graph500": "Graph500", "miniweather": "miniWeather", "hpl": "HPL",
+                "hpcg": "HPCG", "lammps": "LAMMPS"}
 VARIANT_COLORS = {"orig": "#7f7f7f", "aurora": "#1f77b4"}
 
 # Element colours: a figure showing several elements uses these in every figure,
@@ -49,7 +51,9 @@ ELEMENT_COLORS = {
     "Median": "#8ea8c3",
     "Peak": "#d9b36c",
 }
-BENCH_COLORS = {"heatdis": "#1f77b4", "lulesh": "#ff7f0e", "amg": "#2ca02c", "minivite": "#d62728"}
+BENCH_COLORS = {"heatdis": "#1f77b4", "lulesh": "#ff7f0e", "amg": "#2ca02c", "minivite": "#d62728",
+                "hpccg": "#9467bd", "graph500": "#8c564b", "miniweather": "#e377c2", "hpl": "#bcbd22",
+                "hpcg": "#17becf", "lammps": "#393b79"}
 
 # One plotted series per figure: a variant and the pass (checkpoint or restore) of its run.
 # slug names the files, label names the legend.

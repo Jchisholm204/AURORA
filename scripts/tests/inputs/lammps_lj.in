@@ -1,0 +1,27 @@
+# 3d Lennard-Jones melt (bench/in.lj from the LAMMPS tree, sized from the command line)
+#   lmp -in lammps_lj.in -var cells 20 -var steps 100
+# cells: fcc unit cells per dimension (4 atoms each); steps: timesteps
+
+variable        cells index 20
+variable        steps index 100
+
+units           lj
+atom_style      atomic
+
+lattice         fcc 0.8442
+region          box block 0 ${cells} 0 ${cells} 0 ${cells}
+create_box      1 box
+create_atoms    1 box
+mass            1 1.0
+
+velocity        all create 1.44 87287 loop geom
+
+pair_style      lj/cut 2.5
+pair_coeff      1 1 1.0 1.0 2.5
+
+neighbor        0.3 bin
+neigh_modify    delay 0 every 20 check no
+
+fix             1 all nve
+
+run             ${steps}

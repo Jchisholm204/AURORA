@@ -7,10 +7,14 @@ Input:  <results>/<bench>_<variant>_likwid/<run>_likwid/rank<N>/<GROUP>.csv
 Output: <output>/<bench>_<variant>/likwid_<GROUP>.csv
 
 Each output row is one value of one LIKWID table for one hardware thread:
-    pass, rank, group, table, name, counter, hwthread, value
+    pass, rank, group, table, name, counter, hwthread, value, runs
 table is "event" (raw counted events, with their PMC/FIXC counter) or
 "metric" (derived metrics such as CPI or Memory bandwidth). LIKWID's STAT
 tables repeat the same numbers as sum/min/max/avg, so they are skipped.
+
+Every group is measured once per repeated run (the harness runs each LIKWID
+job several times). The value is the mean over those runs, and runs counts
+how many runs contributed to it.
 """
 
 import argparse
@@ -19,7 +23,7 @@ import csv
 import re
 from pathlib import Path
 
-FIELDNAMES = ["pass", "rank", "group", "table", "name", "counter", "hwthread", "value"]
+FIELDNAMES = ["pass", "rank", "group", "table", "name", "counter", "hwthread", "value", "runs"]
 HWTHREAD_PATTERN = re.compile(r"^HWThread (\d+)$")
 # Derived metrics dropped from the collected data. Memory data volume applies a
 # channel factor that overstates DRAM traffic on this machine; the raw DRAM channel
@@ -63,7 +67,7 @@ def parse_likwid_csv(path):
             yield group, table, name, counter, int(match.group(1)), fields[index]
 
 
-BANDWIDTH_FIELDNAMES = ["pass", "rank", "interval", "time_s", "event", "hwthread", "value"]
+BANDWIDTH_FIELDNAMES = ["pass", "rank", "interval", "time_s", "event", "hwthread", "value", "runs"]
 
 
 def parse_timeline(path, header_path):
@@ -98,6 +102,31 @@ def parse_timeline(path, header_path):
                     yield interval, time_s, event, hwthread, values[e_index * len(hwthreads) + t_index]
 
 
+def average_rows(rows, keys, fields):
+    """Means of fields over the rows that share the same keys, plus the run count.
+
+    Rows of one key come from different runs of the same job. A field that is not
+    a number in any run keeps nan, which the plotting code already ignores.
+    """
+    groups = {}
+    for row in rows:
+        groups.setdefault(tuple(row[k] for k in keys), []).append(row)
+    averaged = []
+    for key, members in sorted(groups.items()):
+        out = dict(zip(keys, key))
+        for field in fields:
+            values = []
+            for member in members:
+                try:
+                    values.append(float(member[field]))
+                except (TypeError, ValueError):
+                    pass
+            out[field] = sum(values) / len(values) if values else float("nan")
+        out["runs"] = len(members)
+        averaged.append(out)
+    return averaged
+
+
 def collect_bandwidth(variant_dir):
     rows = []
     for timeline in sorted(variant_dir.glob("*/rank*/BANDWIDTH_timeline.txt")):
@@ -110,7 +139,7 @@ def collect_bandwidth(variant_dir):
         for interval, time_s, event, hwthread, value in parse_timeline(timeline, header):
             rows.append({"pass": pass_name, "rank": rank, "interval": interval,
                          "time_s": time_s, "event": event, "hwthread": hwthread, "value": value})
-    return rows
+    return average_rows(rows, ["pass", "rank", "interval", "event", "hwthread"], ["time_s", "value"])
 
 
 def collect(results_dir, output_dir):
@@ -138,10 +167,12 @@ def collect(results_dir, output_dir):
                 writer.writerows(bandwidth_rows)
             print(f"{bench_variant}: bandwidth timeline rows={len(bandwidth_rows)}")
         for group, rows in sorted(rows_by_group.items()):
+            averaged = average_rows(rows, ["pass", "rank", "group", "table", "name",
+                                           "counter", "hwthread"], ["value"])
             with open(out / f"likwid_{group}.csv", "w", newline="") as handle:
                 writer = csv.DictWriter(handle, fieldnames=FIELDNAMES)
                 writer.writeheader()
-                writer.writerows(rows)
+                writer.writerows(averaged)
         print(f"{bench_variant}: groups={sorted(rows_by_group)} -> {out}")
 
 

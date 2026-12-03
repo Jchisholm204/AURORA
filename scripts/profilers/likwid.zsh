@@ -29,6 +29,9 @@ AURORA_PROFILER_CONFIGS=("${AURORA_LIKWID_GROUPS[@]}")
 
 # One process per counted core, split out of the core pool by the rank shim
 : ${AURORA_PROFILER_PROCS:=4}
+# Repeated runs per hardware group; likwid_collect.py averages them
+: ${AURORA_LIKWID_RUNS:=3}
+AURORA_PROFILER_RUNS=${AURORA_LIKWID_RUNS}
 
 function _ath_likwid_core_list(){
     # Expands a LIKWID core list such as "0-3,8-11" into one core per line

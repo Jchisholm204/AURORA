@@ -1,3 +1,12 @@
 [submodule "common/mdns"]
 	path = common/mdns
 	url = https://github.com/mjansson/mdns.git
+[submodule "tests/LAMMPS"]
+	path = tests/LAMMPS
+	url = https://github.com/lammps/lammps.git
+[submodule "tests/HPCG"]
+	path = tests/HPCG
+	url = https://github.com/hpcg-benchmark/hpcg.git
+[submodule "tests/HPL"]
+	path = tests/HPL
+	url = https://github.com/icl-utk-edu/hpl.git

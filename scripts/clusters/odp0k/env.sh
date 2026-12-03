@@ -13,3 +13,6 @@ module load veloc
 module load DynamoRIO/11.92.2
 module load likwid/5.5.2
 module load mpiP/3.6.0
+
+# Parallel-NetCDF (miniWeather output), built from source into the user's home
+export PNETCDF_HOME=/home/jacob/.local/pnetcdf
