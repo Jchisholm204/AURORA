@@ -13,7 +13,7 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
-# C++ is required by the CppUTest test framework (extern/cpputest) and is
+# C++ is required by the CppUTest test framework (ctests/cpputest) and is
 # kept enabled for future C++ code (e.g. in aul). No first-party .cpp exists yet.
 enable_language(CXX)
 set(CMAKE_CXX_STANDARD 11)
@@ -47,6 +47,11 @@ option(BUILD_UTILITIES "Enable Compilation of Utilities" ON)
 # BUILD_TESTING; estimate coverage with scripts/afv-coverage.sh.
 option(AURORA_COVERAGE "Build with gcov coverage instrumentation (AFV only)" OFF)
 if(AURORA_COVERAGE)
+    if(NOT BUILD_TESTING)
+        message(WARNING
+            "AURORA_COVERAGE=ON with BUILD_TESTING=OFF: common/src/afv is "
+            "instrumented but no tests run, so no coverage data is produced")
+    endif()
     # aroc carries gcov-instrumented AFV objects referencing __gcov_*; every
     # linked executable and shared library (server, libaul, tests) needs
     # libgcov, which --coverage adds at link time.

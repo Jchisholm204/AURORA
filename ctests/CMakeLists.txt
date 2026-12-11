@@ -7,7 +7,7 @@
 # stay .c and future C++ code (e.g. aul) uses the same framework. Added as a
 # subdirectory, so its own tests/examples default off (PROJECT_IS_TOP_LEVEL=OFF).
 set(CPPUTEST_EXTENSIONS OFF CACHE BOOL "" FORCE)
-add_subdirectory(${CMAKE_SOURCE_DIR}/extern/cpputest
-                 ${CMAKE_BINARY_DIR}/extern/cpputest)
+add_subdirectory(${CMAKE_SOURCE_DIR}/ctests/cpputest
+                 ${CMAKE_BINARY_DIR}/ctests/cpputest)
 
 add_subdirectory(afv)

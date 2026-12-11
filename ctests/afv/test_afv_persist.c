@@ -270,8 +270,8 @@ TEST_C(persist, corrupt_metadata)
 
     // Corrupt only the verification key (bytes 8..15), leaving the size
     // field intact: the read path must reject it cleanly with NULL.
-    // (Zeroing the size field instead is a separate AFV bug — see the red
-    // test persist.corrupt_size_untrusted.)
+    // (Corrupting the size field instead is a known AFV bug with no red
+    // test — see "Known untested bug" in docs/agent/ctest.md.)
     FILE *f = fopen(path, "r+");
     CHECK_C(f != NULL);
     if (f) {

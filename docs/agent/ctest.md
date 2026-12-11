@@ -8,7 +8,7 @@ rules every new test must follow. For building, see
 
 | Path | Contents |
 |---|---|
-| `ctests/` | Correctness suites registered with CTest (currently `afv/`) |
+| `ctests/` | Correctness suites registered with CTest (currently `afv/`); `cpputest_main.cpp` + `cpputest_discover.cmake` are shared by all suites |
 | `tests/` | Runtime and benchmark suites (heatdis, block_test, ael, ...) — compiled with `BUILD_TESTING`, not run by CTest |
 | `cmake/testing.cmake` | Central CTest configuration: `AURORA_CTEST_DIR`, the scratch root |
 | `scripts/` | Cluster/runtime test drivers (zsh) — heavy benchmarks live here, not in CTest |
@@ -49,14 +49,14 @@ test.
 3. **Scratch data goes under `${AURORA_CTEST_DIR}/<suite>` only** — never in
    the source or build trees. If the library requires its test directory to
    exist up front (AFV fails fatally on a missing directory and never creates
-   it), create it at configure time with `file(MAKE_DIRECTORY ...)` and hand
-   it to the test via `ENVIRONMENT`.
+   it), the suite's CMake creates it at build time (AFV: the discovery helper
+   pre-creates each test's dir) and hands it to the test via `ENVIRONMENT`.
 4. **Every test sets `LABELS <suite>` and `TIMEOUT`** (60 s is a fine
    default), and exits 0 on pass / non-zero on failure. No `assert`-only
    success paths in release builds — verify with real checks and return codes.
-5. **Tests are hermetic**: each gets its own scratch subdirectory, created at
-   configure time with `file(MAKE_DIRECTORY ...)` when the library requires
-   the directory to exist. Re-runs must be safe — either the test overwrites
+5. **Tests are hermetic**: each gets its own scratch subdirectory, pre-created
+   at build time when the library requires the directory to exist (AFV: by
+   the discovery helper). Re-runs must be safe — either the test overwrites
    its state in place (idempotent) or resets the scratch dir in the test
    command. Independent tests must not share scratch state.
 6. **Ordering is explicit**: use `DEPENDS` when one test consumes another's
@@ -69,16 +69,28 @@ test.
 
 ## CppUTest pattern (correctness suites)
 
-Correctness suites use CppUTest (submodule `extern/cpputest`), which works
-for the current C code and future C++ code (e.g. `aul`). The suite layout:
+Correctness suites use CppUTest (submodule `ctests/cpputest` — after a fresh
+clone run `git submodule update --init --recursive` first, or configuring
+with `-DBUILD_TESTING=ON` fails on the missing CppUTest sources), which
+works for the current C code and future C++ code (e.g. `aul`). The pin is
+master commit `42feb87` (2026-11-03), not the newest tag `v4.0`
+(2020-05-27): v4.0 declares a `cmake_minimum_required` below 3.5, which
+CMake 4 refuses to configure, and it is 819 commits older than the pin the
+suite was verified against. The suite layout:
 
 ```
-ctests/afv/
-  afv_test_main.cpp          shared C++ entry point (CommandLineTestRunner)
-  test_afv_<surface>.c       pure-C test bodies (TEST_C / CHECK_C)
-  test_afv_<surface>_reg.cpp C++ registration TU for that surface
-  CMakeLists.txt             binaries + per-test add_test() registration
+ctests/
+  cpputest_main.cpp          shared C++ entry point (CommandLineTestRunner)
+  cpputest_discover.cmake    shared discovery helper: binary -ll listing -> CTest include file
+  afv/
+    CMakeLists.txt           binaries + POST_BUILD discovery wiring (template for new suites)
+    afv_test_common.h        shared helpers (scratch dir, memory patterns, file names)
+    test_afv_<surface>.c     pure-C test bodies (TEST_C / CHECK_C)
+    test_afv_<surface>_reg.cpp C++ registration TU for that surface
 ```
+
+`ctests/cpputest/` itself is the framework submodule — not a suite, and not
+subject to the suite rules above.
 
 Non-obvious mechanics — all learned the hard way, don't re-derive them:
 
@@ -94,15 +106,29 @@ Non-obvious mechanics — all learned the hard way, don't re-derive them:
    an aroc-allocated pointer fails the test ("Deallocating non-allocated
    memory") *and* skips the free. The define opts the test TUs out so test
    and library share one allocator.
-3. **One CTest test per CppUTest test**: `add_test(... COMMAND test_bin -st
-   "<group>.<name>")` with exact-match filter, `LABELS "<suite>;<surface>"`,
-   `TIMEOUT 60`, per-test scratch via `ENVIRONMENT
-   "AURORA_TEST_SCRATCH=..."`. CppUTest itself fails loudly when a `-st`
-   filter matches nothing, so a renamed test cannot pass silently.
-4. **Keep an inventory guard** (`afv_test_inventory.sh`): the reverse drift —
-   a `TEST_C` that exists in the binary but was never registered with
-   `add_test()` — is silent, so the script diffs each binary's `-ll` output
-   against the CMake registration lists.
+3. **One CTest test per CppUTest test**: each is registered as
+   `add_test(... COMMAND test_bin -st "<group>.<name>")` with exact-match
+   filter, `LABELS "<suite>;<surface>"`, `TIMEOUT 60`, per-test scratch via
+   `ENVIRONMENT "AURORA_TEST_SCRATCH=..."` (the registration lines are
+   generated by the discovery helper in mechanic 4, not hand-written).
+   `afv_test_scratch()` fails loudly if `AURORA_TEST_SCRATCH` is unset, so a
+   manual binary run must set it or go through ctest.
+4. **Discovery is build-time, from the binary** (the standard
+   discover-tests pattern, like `gtest_discover_tests`): a POST_BUILD step
+   runs `test_afv_<surface> -ll`, and the shared `ctests/cpputest_discover.cmake`
+   writes the
+   listing out as one `add_test()` per test into a CTest include file that
+   the directory's `TEST_INCLUDE_FILES` property makes ctest read. The
+   binary is the single source of truth — no list can drift, and adding or
+   renaming tests takes effect on the next build alone, no reconfigure. The
+   surfaces are the `test_afv_*.c` files: adding a body (plus its
+   `_reg.cpp`) is all it takes. Two verified gotchas: include files are
+   parsed old-style (`add_test(name cmd args)` — `NAME`/`COMMAND` keywords
+   would produce a test literally named "NAME"), and script mode needs the
+   `-D` flags before `-P`. **Known gap, accepted**: a `TEST_C` body whose
+   `TEST_C_WRAPPER` is missing from the `_reg.cpp` is not in the binary, so
+   it is silently not registered — review body and reg file together.
+   `ctest -N` lists everything registered (after the first build).
 5. CppUTest leak detection only tracks allocations made in test TUs (the
    interception is compile-time); it never fails pure-C binaries. Use an
    ASan/LSan build for AFV-internal leaks/UAF — not CppUTest.
@@ -115,6 +141,43 @@ until the corresponding AFV bug is fixed. Each one's comment block names the
 bug, the mechanism, and the expected contract, so a failing run *is* the bug
 report. When an AFV fix lands, the matching red test turning green is its
 acceptance check; do not delete or skip red tests to make CI pass.
+
+### Known untested bug: untrusted `metadata_size`
+
+`afv_read_metadata` (`common/src/afv/afv.c`) mallocs the size claimed by the
+file itself — `metadata_size`, the first 8 bytes of the `.afvmeta` file, via
+`afv_metadata_ptr_size` — then `afv_metadata_ptr_init` builds the region
+pointers from the file's untrusted `n_regions`, both *before*
+`afv_metadata_verify` runs. The verify size check (`afv_metadata.c`) is too
+late: a shrunken claimed size already produced an out-of-bounds read inside
+the library.
+
+There is deliberately no red test: in a plain build the bug is
+nondeterministic. Zeroing the size makes `malloc(0)` land on heap slack, the
+fread of 0 bytes "succeeds", verification then fails, and the caller gets a
+clean `NULL` (verified — the repro below prints "Metadata Key Verification
+Failure" and "Metadata Size Verification Failure", then NULL). Under ASan it
+is a deterministic `heap-buffer-overflow` (READ of size 8 past the 0-byte
+allocation), so the red test would be flaky-green in normal CI runs and only
+meaningful under sanitizers.
+
+Exact repro (mirrors `persist.corrupt_metadata`, corrupting bytes 0..7
+instead of 8..15): write valid 2-region metadata with an
+`afv_create_instance(0, 0, 1, dir, false)` handle, then
+
+```c
+uint64_t zero = 0;                       /* corrupt the claimed size */
+(void) fseek(f, 0, SEEK_SET);
+(void) fwrite(&zero, 1, sizeof(zero), f); /* f opened "r+" on the file */
+const afv_metadata_t *bad = afv_read_metadata(h, 1, "sz"); /* OOB here */
+```
+
+Build it with `clang -fsanitize=address -g -O0` against
+`common/src/afv/afv.c`, `common/src/afv/afv_metadata.c`, and
+`common/log.c/src/log.c` (`-Icommon/include -Icommon/log.c/src`); the system
+gcc has no ASan runtime, use clang. Plain build: clean NULL. ASan build:
+heap-buffer-overflow. Fix direction: validate `metadata_size` against
+`afv_metadata_size(n_regions)` before the malloc and `ptr_init`, not after.
 
 ## Coverage (AFV only)
 
@@ -136,7 +199,9 @@ estimate only.
 ## Reference implementation
 
 `ctests/afv/` — four CppUTest binaries (instance, metadata, persist,
-checkpoint), 41 tests registered one-per-`add_test()` (35 green + 6 red) plus
-an `afv.inventory` drift guard, per-test scratch subdirectories, labels, and
-timeouts. `cmake/testing.cmake` holds the one configurable knob
-(`AURORA_CTEST_DIR`).
+checkpoint), 41 tests registered one-per-`add_test()` by build-time
+discovery (35 green + 6 red), per-test scratch subdirectories, labels, and
+timeouts. `ctests/cpputest_main.cpp` and `ctests/cpputest_discover.cmake`
+are shared by every suite — never copy them per suite; copying the suite's
+`CMakeLists.txt` and renaming is the whole new-suite procedure.
+`cmake/testing.cmake` holds the one configurable knob (`AURORA_CTEST_DIR`).

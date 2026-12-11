@@ -65,23 +65,26 @@ static inline size_t afv_test_verify_pattern(const void *mem, size_t size,
 }
 
 // Scratch directory for the running test. CTest sets AURORA_TEST_SCRATCH per
-// test (see CMakeLists.txt); fall back to a mkdtemp under /tmp for manual
-// runs. AFV never creates the directory, so the CTest path is pre-created at
-// configure time; the mkdtemp fallback creates its own.
+// test (see cpputest_discover.cmake); there is no fallback — a run without
+// the variable is a user error and dies loudly. Otherwise the directory is
+// expected to already exist (created at discovery time); mkdir() here covers
+// manual pre-creation, and a path that cannot be made returns NULL.
 static inline char *afv_test_scratch(void) {
     const char *env = getenv("AURORA_TEST_SCRATCH");
-    if (env && env[0] != '\0') {
-        struct stat st;
-        if (stat(env, &st) == 0 && S_ISDIR(st.st_mode)) {
-            return (char *) env;
-        }
-        if (mkdir(env, 0755) == 0 || errno == EEXIST) {
-            return (char *) env;
-        }
-        return NULL;
+    if (!env || env[0] == '\0') {
+        fprintf(stderr,
+                "AURORA_TEST_SCRATCH is not set; run via ctest or set it "
+                "manually\n");
+        exit(1);
     }
-    char tmpl[] = "/tmp/aurora-afv-test-XXXXXX";
-    return mkdtemp(tmpl);
+    struct stat st;
+    if (stat(env, &st) == 0 && S_ISDIR(st.st_mode)) {
+        return (char *) env;
+    }
+    if (mkdir(env, 0755) == 0 || errno == EEXIST) {
+        return (char *) env;
+    }
+    return NULL;
 }
 
 // Build "<scratch>/<name>-<version>-<rank>-<gid>.afvmeta" the way AFV does
