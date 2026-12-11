@@ -313,3 +313,38 @@ TEST_C(persist, group_wildcard_read)
         }
     }
 }
+
+/* ---- Bug ledger (RED): fails until the AFV bug is fixed ---- */
+
+// RED: _afv_get_latest_version parses file names with
+// sscanf("%[^-]-%lu-%lu-%lu.afvmeta"); %[^-] stops at the first dash, so a
+// checkpoint name containing a dash never matches and the latest-version
+// lookup (-1) returns NULL. Dashes are legal in names (set_name accepts any
+// string up to 15 chars). Explicit-version lookups build the name directly
+// and still work — only the scan is broken.
+TEST_C(persist, read_latest_dashed_name)
+{
+    g_h = afv_create_instance(0, 0, 1, g_scratch, false);
+    CHECK_C(g_h != NULL);
+    if (!g_h) {
+        return;
+    }
+
+    afv_metadata_t *pm = make_meta("my-ckpt", 3, 0);
+    CHECK_C(pm != NULL);
+    if (!pm) {
+        return;
+    }
+    CHECK_C(afv_write_metadata(g_h, pm) == eAFV_VERIF_OK);
+    afv_metadata_destroy(&pm);
+
+    // Pinpoints the failure: the explicit-version read works today...
+    const afv_metadata_t *back = afv_read_metadata(g_h, 3, "my-ckpt");
+    CHECK_C(back != NULL);
+    if (back) {
+        afv_metadata_destroy((afv_metadata_t **) &back);
+    }
+
+    // ...but the latest-version lookup cannot see the dashed name.
+    CHECK_C(afv_read_metadata(g_h, -1, "my-ckpt") != NULL);
+}

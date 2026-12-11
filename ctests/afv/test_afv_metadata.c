@@ -316,3 +316,21 @@ TEST_C(metadata, check_match)
         afv_metadata_destroy(&pm);
     }
 }
+
+/* ---- Bug ledger (RED): fails until the AFV bug is fixed ---- */
+
+// RED: set_name rejects only names of exactly AFV_CKPT_NAME_LEN. snprintf
+// returns the number of characters that WOULD have been written, so a
+// 19-char name returns 19 and `bytes_written == AFV_CKPT_NAME_LEN` is
+// false: the name is silently accepted and truncated to 15 chars. The
+// check must be `bytes_written >= AFV_CKPT_NAME_LEN`.
+TEST_C(metadata, set_name_overlength_rejected)
+{
+    afv_metadata_t *pm = afv_metadata_create(0);
+    CHECK_C(pm != NULL);
+    if (pm) {
+        CHECK_C(afv_metadata_set_name(pm, "way_too_long_a_name") ==
+                eAFV_VERIF_ERR_SIZE);
+        afv_metadata_destroy(&pm);
+    }
+}

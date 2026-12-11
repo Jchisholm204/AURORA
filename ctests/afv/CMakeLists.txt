@@ -15,6 +15,8 @@ set(afv_instance_TESTS
     create_missing_dir
     get_rank
     destroy_null_safe
+    # RED (bug ledger): fails until the AFV bug is fixed
+    destroy_with_open_checkpoint_keeps_handle
 )
 set(afv_metadata_TESTS
     create_fields
@@ -28,6 +30,8 @@ set(afv_metadata_TESTS
     get_region_lookup
     verify_rejects
     check_match
+    # RED (bug ledger): fails until the AFV bug is fixed
+    set_name_overlength_rejected
 )
 set(afv_persist_TESTS
     write_read_roundtrip
@@ -38,6 +42,8 @@ set(afv_persist_TESTS
     rank_isolation
     corrupt_metadata
     group_wildcard_read
+    # RED (bug ledger): fails until the AFV bug is fixed
+    read_latest_dashed_name
 )
 set(afv_checkpoint_TESTS
     create_write_close_read
@@ -51,6 +57,10 @@ set(afv_checkpoint_TESTS
     accessors_null_safe
     multi_version
     zero_region_checkpoint
+    # RED (bug ledger): fail until the AFV bugs are fixed
+    create_overlength_name_rejected
+    ec_flag_roundtrip
+    negative_group_id_roundtrip
 )
 
 foreach(surface IN LISTS afv_surfaces)

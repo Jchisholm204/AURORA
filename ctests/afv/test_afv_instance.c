@@ -13,6 +13,7 @@
 
 #define AFV_INTERNAL
 #include "afv/afv.h"
+#include "afv/afv_checkpoint.h"
 
 #include <CppUTest/TestHarness_c.h>
 
@@ -82,4 +83,39 @@ TEST_C(instance, destroy_null_safe)
     afv_hndl *h = NULL;
     afv_destroy_instance(&h);
     CHECK_C(h == NULL);
+}
+
+/* ---- Bug ledger (RED): fails until the AFV bug is fixed ---- */
+
+// RED: afv_destroy_instance logs "AFV closed with open references" when the
+// reference counter is nonzero, then frees the handle anyway. An instance
+// with an open checkpoint must survive destruction (*ppHndl left untouched)
+// so the caller can close the checkpoint (decrementing the counter) and
+// retry. Today the handle is freed and ck->pAFV dangles.
+TEST_C(instance, destroy_with_open_checkpoint_keeps_handle)
+{
+    afv_hndl *h = afv_create_instance(0, 0, 1, g_scratch, false);
+    CHECK_C(h != NULL);
+    if (!h) {
+        return;
+    }
+
+    afv_checkpoint_t *ck = afv_checkpoint_create(h, 1, "refcount", 1);
+    CHECK_C(ck != NULL);
+    if (!ck) {
+        afv_destroy_instance(&h);
+        return;
+    }
+
+    afv_destroy_instance(&h);
+    CHECK_C(h != NULL); // open references: must not free
+
+    // Cleanup only when the handle survived (fixed behavior). With today's
+    // behavior h is NULL and ck->pAFV dangles — touching ck would be a
+    // use-after-free, so skip it (the leak cannot fail a C run).
+    if (h) {
+        afv_checkpoint_destroy(&ck); // decrements the reference counter
+        afv_destroy_instance(&h);
+        CHECK_C(h == NULL);
+    }
 }

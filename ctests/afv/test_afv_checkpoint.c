@@ -437,3 +437,99 @@ TEST_C(checkpoint, zero_region_checkpoint)
     }
     afv_destroy_instance(&h);
 }
+
+/* ---- Bug ledger (RED): fails until the AFV bug is fixed ---- */
+
+// RED (inherits the set_name bug): afv_checkpoint_create accepts an
+// overlong name because set_name returns OK (silent truncation), and the
+// .afvdat file name is built with %.*s precision 16 — a checkpoint is
+// created under a truncated name instead of being rejected. Creation must
+// return NULL for a name longer than AFV_CKPT_NAME_LEN - 1.
+TEST_C(checkpoint, create_overlength_name_rejected)
+{
+    afv_hndl *h = afv_create_instance(0, 0, 1, g_scratch, false);
+    CHECK_C(h != NULL);
+    if (!h) {
+        return;
+    }
+
+    afv_checkpoint_t *ck =
+        afv_checkpoint_create(h, 1, "way_too_long_a_name", 1);
+    CHECK_C(ck == NULL);
+
+    if (ck) {
+        // Today's behavior: a checkpoint exists under the truncated name.
+        // Clean up; the instance is still valid here.
+        afv_checkpoint_destroy(&ck);
+    }
+    afv_destroy_instance(&h);
+}
+
+// RED: an instance requesting error correction (with_ec=true) never gets
+// it back: afv_checkpoint_create never sets pMetadata->ops.with_ec (and
+// afv_metadata_create zeroes it), while afv_file_open_r reads
+// pMetadata->ops.with_ec — a consumer with no producer. The read path
+// always ends up with EC disabled. The flag must survive the round trip.
+TEST_C(checkpoint, ec_flag_roundtrip)
+{
+    afv_hndl *h = afv_create_instance(0, 0, 1, g_scratch, true);
+    CHECK_C(h != NULL);
+    if (!h) {
+        return;
+    }
+
+    afv_checkpoint_t *ck = afv_checkpoint_create(h, 1, "ecflag", 1);
+    CHECK_C(ck != NULL);
+    if (!ck) {
+        afv_destroy_instance(&h);
+        return;
+    }
+
+    uint8_t pat[16];
+    afv_test_fillmem(pat, sizeof(pat), 21);
+    CHECK_C(afv_checkpoint_add(ck, RGN_ID(0), 16, "r0") == eAFV_VERIF_OK);
+    CHECK_EQUAL_C_LONG(16, afv_checkpoint_write(ck, RGN_ID(0), pat, 16));
+    CHECK_C(afv_checkpoint_close(&ck) == eAFV_VERIF_OK);
+
+    afv_checkpoint_t *r = afv_checkpoint_open(h, 1, "ecflag");
+    CHECK_C(r != NULL);
+    if (r) {
+        CHECK_C(r->pMetadata->ops.with_ec == 1);
+        CHECK_C(afv_checkpoint_close(&r) == eAFV_VERIF_OK);
+    }
+    afv_destroy_instance(&h);
+}
+
+// RED: an instance with group_id = -1 (the read wildcard) cannot round-trip
+// a checkpoint. afv_write_metadata clamps group_id <= 0 to 0 in the .afvmeta
+// name, but afv_file_open_w/open_r use the raw -1 (%lu prints it as
+// 18446744073709551615): the data file, the metadata file, and the reopen
+// lookup all disagree, so afv_checkpoint_open returns NULL for a checkpoint
+// that was just written and closed successfully.
+TEST_C(checkpoint, negative_group_id_roundtrip)
+{
+    afv_hndl *h = afv_create_instance(0, (uint64_t) -1, 1, g_scratch, false);
+    CHECK_C(h != NULL);
+    if (!h) {
+        return;
+    }
+
+    afv_checkpoint_t *ck = afv_checkpoint_create(h, 1, "ngid", 1);
+    CHECK_C(ck != NULL);
+    if (ck) {
+        uint8_t pat[16];
+        afv_test_fillmem(pat, sizeof(pat), 22);
+        CHECK_C(afv_checkpoint_add(ck, RGN_ID(0), 16, "r0") ==
+                eAFV_VERIF_OK);
+        CHECK_EQUAL_C_LONG(16, afv_checkpoint_write(ck, RGN_ID(0), pat, 16));
+        CHECK_C(afv_checkpoint_close(&ck) == eAFV_VERIF_OK);
+    }
+
+    // The checkpoint just written and closed must reopen.
+    afv_checkpoint_t *r = afv_checkpoint_open(h, 1, "ngid");
+    CHECK_C(r != NULL);
+    if (r) {
+        CHECK_C(afv_checkpoint_close(&r) == eAFV_VERIF_OK);
+    }
+    afv_destroy_instance(&h);
+}

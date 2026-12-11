@@ -107,9 +107,19 @@ Non-obvious mechanics — all learned the hard way, don't re-derive them:
    interception is compile-time); it never fails pure-C binaries. Use an
    ASan/LSan build for AFV-internal leaks/UAF — not CppUTest.
 
+## Red tests (AFV bug ledger)
+
+`ctests/afv/` currently carries six RED tests — registered exactly like the
+green ones (no exclusion labels, same `add_test()` mechanics) — that fail
+until the corresponding AFV bug is fixed. Each one's comment block names the
+bug, the mechanism, and the expected contract, so a failing run *is* the bug
+report. When an AFV fix lands, the matching red test turning green is its
+acceptance check; do not delete or skip red tests to make CI pass.
+
 ## Reference implementation
 
 `ctests/afv/` — four CppUTest binaries (instance, metadata, persist,
-checkpoint), 35 tests registered one-per-`add_test()` plus an `afv.inventory`
-drift guard, per-test scratch subdirectories, labels, and timeouts.
-`cmake/testing.cmake` holds the one configurable knob (`AURORA_CTEST_DIR`).
+checkpoint), 41 tests registered one-per-`add_test()` (35 green + 6 red) plus
+an `afv.inventory` drift guard, per-test scratch subdirectories, labels, and
+timeouts. `cmake/testing.cmake` holds the one configurable knob
+(`AURORA_CTEST_DIR`).
