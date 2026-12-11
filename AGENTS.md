@@ -15,6 +15,7 @@ this depth first; descend into a subdirectory only when the task needs it.
 | `lib/` (client `libaul.so`, public headers in `lib/include/`) | `aul` user API, split by operation (`aul_init`, `aul_checkpoint`, `aul_restart`, `aul_mem`, `aul_configuration`) |
 | `server/` (remote engine `aurora_remote_engine`) | `are` main loop, `aim` instance manager, `acr` command runner, `acl` connection listener |
 | `tests/` | one directory per suite, each with its own `build.cmake` |
+| `ctests/` | CppUTest correctness suite registered with CTest; one directory per component, shared `cpputest_main.cpp` + `cpputest_discover.cmake` (see `docs/agent/ctest.md`) |
 
 Also: `cmake/` (toolchain and `Find*.cmake`), `scripts/` (cluster/test drivers).
 
@@ -118,6 +119,7 @@ Read the agent docs before building or running anything:
 
 - `docs/agent/building.md` — where the code is, how to compile it
 - `docs/agent/sandbox.md` — sandbox provisioning and known limitations
+- `docs/agent/ctest.md` — the CTest correctness pipeline; required reading before adding tests (all new tests must use proper CTest integration)
 
 ## Guardrails
 
