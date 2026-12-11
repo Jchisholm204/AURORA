@@ -46,6 +46,13 @@ option(BUILD_UTILITIES "Enable Compilation of Utilities" ON)
 # gcov instrumentation, currently scoped to common/src/afv only. Requires
 # BUILD_TESTING; estimate coverage with scripts/afv-coverage.sh.
 option(AURORA_COVERAGE "Build with gcov coverage instrumentation (AFV only)" OFF)
+if(AURORA_COVERAGE)
+    # aroc carries gcov-instrumented AFV objects referencing __gcov_*; every
+    # linked executable and shared library (server, libaul, tests) needs
+    # libgcov, which --coverage adds at link time.
+    string(APPEND CMAKE_EXE_LINKER_FLAGS " --coverage")
+    string(APPEND CMAKE_SHARED_LINKER_FLAGS " --coverage")
+endif()
 
 # Libraries
 include(${CMAKE_SOURCE_DIR}/cmake/FindUCX.cmake)

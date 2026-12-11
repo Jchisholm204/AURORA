@@ -116,6 +116,23 @@ bug, the mechanism, and the expected contract, so a failing run *is* the bug
 report. When an AFV fix lands, the matching red test turning green is its
 acceptance check; do not delete or skip red tests to make CI pass.
 
+## Coverage (AFV only)
+
+`-DAURORA_COVERAGE=ON` (root `CMakeLists.txt`) instruments
+`common/src/afv/*.c` with gcov; the option also appends `--coverage` to the
+global exe/shared linker flags so every binary linking the instrumented
+`aroc` resolves `__gcov_*`. Estimate line coverage:
+
+```zsh
+scripts/afv-coverage.sh <build-dir>   # build needs -DBUILD_TESTING=ON -DAURORA_COVERAGE=ON
+```
+
+The script wipes stale `.gcda` files, runs `ctest -L afv` (the red
+bug-ledger tests fail by design — tolerated; they exit normally, so their
+coverage counts), and prints per-file plus total line coverage for
+`common/src/afv`. Branch coverage is deliberately not parsed — basic
+estimate only.
+
 ## Reference implementation
 
 `ctests/afv/` — four CppUTest binaries (instance, metadata, persist,

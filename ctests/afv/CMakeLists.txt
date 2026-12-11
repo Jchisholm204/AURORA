@@ -89,10 +89,10 @@ foreach(surface IN LISTS afv_surfaces)
     # which stop at the NUL. (The misleading array parameter is a separate
     # API-hygiene note; changing the header is out of scope here.)
     target_compile_options(test_afv_${surface} PRIVATE -Wno-stringop-overread)
-    if(AURORA_COVERAGE)
-        target_compile_options(test_afv_${surface} PRIVATE --coverage)
-        target_link_options(test_afv_${surface} PRIVATE --coverage)
-    endif()
+    # Coverage: no per-target flags — the root AURORA_COVERAGE block adds
+    # --coverage to the global exe/shared linker flags, which is what makes
+    # the instrumented aroc objects linkable. Test TUs stay uninstrumented
+    # (scripts/afv-coverage.sh estimates common/src/afv only).
 
     # Per-test scratch under ${AURORA_CTEST_DIR} (cmake/testing.cmake), so
     # the source and build trees stay clean. AFV never creates directories,
