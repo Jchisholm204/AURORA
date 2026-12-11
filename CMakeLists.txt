@@ -13,6 +13,12 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
+# C++ is required by the CppUTest test framework (extern/cpputest) and is
+# kept enabled for future C++ code (e.g. in aul). No first-party .cpp exists yet.
+enable_language(CXX)
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 # Add additional include directories for standard libraries
 include_directories(SYSTEM ${CMAKE_C_COMPILER_INCLUDE_DIRS})
 
@@ -37,6 +43,9 @@ set(GENERIC_COMPILE_OPTIONS
 
 option(BUILD_TESTING "Enable Compilation of Test Files" OFF)
 option(BUILD_UTILITIES "Enable Compilation of Utilities" ON)
+# gcov instrumentation, currently scoped to common/src/afv only. Requires
+# BUILD_TESTING; estimate coverage with scripts/afv-coverage.sh.
+option(AURORA_COVERAGE "Build with gcov coverage instrumentation (AFV only)" OFF)
 
 # Libraries
 include(${CMAKE_SOURCE_DIR}/cmake/FindUCX.cmake)
@@ -62,6 +71,8 @@ if(BUILD_TESTING)
     enable_testing()
     # Adds all test Subprojects
     add_subdirectory(tests)
+    # Correctness suites run under CTest
+    add_subdirectory(ctests)
 endif()
 
 if(BUILD_UTILITIES)
