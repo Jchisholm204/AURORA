@@ -37,26 +37,61 @@ set(GENERIC_COMPILE_OPTIONS
     -g
     # Color Logs
     -DLOG_USE_COLOR
-    # Optimization
-    -O2
+    # Optimization level is appended with the AURORA_COVERAGE block below:
+    # -O0 keeps gcov line attribution honest, -O2 otherwise.
 )
 
 option(BUILD_TESTING "Enable Compilation of Test Files" OFF)
 option(BUILD_UTILITIES "Enable Compilation of Utilities" ON)
-# gcov instrumentation, currently scoped to common/src/afv only. Requires
-# BUILD_TESTING; estimate coverage with scripts/afv-coverage.sh.
-option(AURORA_COVERAGE "Build with gcov coverage instrumentation (AFV only)" OFF)
+# gcov instrumentation for the first-party targets — it rides
+# GENERIC_COMPILE_OPTIONS (consumed by aroc, aul, server, ael_listener), so
+# no per-target flags. Requires BUILD_TESTING; report with the coverage
+# target (gcovr), see docs/agent/ctest.md.
+option(AURORA_COVERAGE "Build with gcov coverage instrumentation" OFF)
 if(AURORA_COVERAGE)
     if(NOT BUILD_TESTING)
         message(WARNING
-            "AURORA_COVERAGE=ON with BUILD_TESTING=OFF: common/src/afv is "
+            "AURORA_COVERAGE=ON with BUILD_TESTING=OFF: first-party code is "
             "instrumented but no tests run, so no coverage data is produced")
     endif()
-    # aroc carries gcov-instrumented AFV objects referencing __gcov_*; every
-    # linked executable and shared library (server, libaul, tests) needs
-    # libgcov, which --coverage adds at link time.
+    # --coverage rides GENERIC_COMPILE_OPTIONS so every first-party target
+    # consuming it (aroc, aul, server, ael_listener) is instrumented — no
+    # per-target flags. -O0 keeps gcov line attribution honest; the -O2
+    # default would merge and misattribute lines.
+    list(APPEND GENERIC_COMPILE_OPTIONS -O0 --coverage)
+    # The instrumented targets reference __gcov_*; every linked executable
+    # and shared library (server, libaul, tests) needs libgcov, which
+    # --coverage adds at link time.
     string(APPEND CMAKE_EXE_LINKER_FLAGS " --coverage")
     string(APPEND CMAKE_SHARED_LINKER_FLAGS " --coverage")
+
+    # `coverage` is aggregate-only: it reads the .gcda a prior test run left
+    # behind and never reruns tests.
+    # shortcut: gcov counters merge across runs in one build dir — measure
+    # from a fresh dir (or wiped .gcda); a CI job running ctest once per
+    # job gets this for free.
+    # gcovr matches --filter (re.match) against paths relative to its CWD,
+    # not --root, so WORKING_DIRECTORY must be the source dir for the
+    # source-relative filters below to anchor.
+    find_program(GCOVR_EXECUTABLE gcovr)
+    if(GCOVR_EXECUTABLE)
+        add_custom_target(coverage
+            COMMAND ${GCOVR_EXECUTABLE}
+                --root ${PROJECT_SOURCE_DIR}
+                --filter common/src/ --filter lib/src/ --filter server/src/
+                ${PROJECT_BINARY_DIR}
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+            COMMENT "gcov line coverage of first-party sources (run ctest first)"
+            VERBATIM)
+    else()
+        message(WARNING
+            "AURORA_COVERAGE=ON but gcovr not found — 'coverage' target not "
+            "added (pip install gcovr)")
+    endif()
+else()
+    # Default optimization for non-coverage builds (was hardcoded in
+    # GENERIC_COMPILE_OPTIONS; moved here so coverage can use -O0).
+    list(APPEND GENERIC_COMPILE_OPTIONS -O2)
 endif()
 
 # Libraries

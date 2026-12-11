@@ -1,6 +1,6 @@
 # Jacob Chisholm
 
-.PHONY: all build clean format
+.PHONY: all build clean format test coverage
 
 BUILD_DIR := build
 BUILD_TYPE ?= Debug
@@ -16,6 +16,7 @@ gen_cmake_host:
 		-DCMAKE_BUILD_TYPE=${BUILD_TYPE} \
 		-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
 		-DBUILD_TESTING=ON \
+		-DAURORA_COVERAGE=ON \
 		-G "Unix Makefiles" 
 
 gen_cmake_bf:
@@ -32,6 +33,19 @@ build: gen_cmake_host
 
 build_bf: gen_cmake_bf
 	$(MAKE) -C ${BUILD_DIR}_BF --no-print-directory -j$(nproc)
+
+# Run the whole CTest suite. Wipes stale .gcda first so any later coverage
+# report reflects only this run (no-op on non-instrumented builds).
+test: build
+	find $(BUILD_DIR) -name '*.gcda' -delete
+	ctest --test-dir $(BUILD_DIR) --output-on-failure
+
+# Aggregate coverage over the test run above. The '-' prefix tolerates the
+# red bug-ledger tests (they fail by design until the fix PR) so the report
+# still prints.
+coverage:
+	-$(MAKE) test
+	cmake --build $(BUILD_DIR) --target coverage
 
 SRCS := $(shell find . -name '*.[ch]' -or -name '*.[ch]pp')
 %.format: %

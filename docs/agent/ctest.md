@@ -179,22 +179,33 @@ gcc has no ASan runtime, use clang. Plain build: clean NULL. ASan build:
 heap-buffer-overflow. Fix direction: validate `metadata_size` against
 `afv_metadata_size(n_regions)` before the malloc and `ptr_init`, not after.
 
-## Coverage (AFV only)
+## Coverage (optional)
 
-`-DAURORA_COVERAGE=ON` (root `CMakeLists.txt`) instruments
-`common/src/afv/*.c` with gcov; the option also appends `--coverage` to the
-global exe/shared linker flags so every binary linking the instrumented
-`aroc` resolves `__gcov_*`. Estimate line coverage:
+`-DAURORA_COVERAGE=ON` (root `CMakeLists.txt`) appends `--coverage` (and
+`-O0`, so gcov attributes lines honestly — normal builds keep `-O2`) to
+`GENERIC_COMPILE_OPTIONS`, the list every first-party target consumes
+(`aroc`, `aul`, `aurora_remote_engine`, `ael_listener`), so no per-target
+flags are needed. It also appends `--coverage` to the global exe/shared
+linker flags so every binary linking the instrumented code resolves
+`__gcov_*`. The report is the `coverage` build target, which needs
+[gcovr](https://gcovr.org) (`pip install gcovr`; if absent, CMake warns at
+configure time and the target is not added):
 
 ```zsh
-scripts/afv-coverage.sh <build-dir>   # build needs -DBUILD_TESTING=ON -DAURORA_COVERAGE=ON
+ctest --test-dir <build-dir> -L afv           # once, from a fresh dir: writes .gcda
+cmake --build <build-dir> --target coverage   # aggregate-only: gcovr, no rerun
 ```
 
-The script wipes stale `.gcda` files, runs `ctest -L afv` (the red
-bug-ledger tests fail by design — tolerated; they exit normally, so their
-coverage counts), and prints per-file plus total line coverage for
-`common/src/afv`. Branch coverage is deliberately not parsed — basic
-estimate only.
+The target is aggregate-only — it reads the `.gcda` a prior test run left
+behind and never reruns tests, so a CI job runs `ctest` once and then
+aggregates. The red ledger tests fail by design but exit normally, so their
+coverage still counts. Counters merge across runs within one build dir, so
+measure from a fresh dir (or wiped `.gcda`). The report is filtered to
+first-party sources (`common/src`, `lib/src`, `server/src`): vendored
+`common/log.c` (instrumented inside `aroc`), cpputest, and test TUs are
+excluded. Only AFV has a suite today, so `aul`/server read ~0% until their
+suites land — a threshold gate needs per-component scopes, or report-only
+until then.
 
 ## Reference implementation
 

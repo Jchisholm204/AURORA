@@ -9,20 +9,6 @@ file(GLOB_RECURSE LIB_TARG_SOURCES FOLLOW_SYMLINKS
 add_library(${LIB_TARG} STATIC ${LIB_TARG_SOURCES})
 add_library(${CMAKE_PROJECT_NAME}::${LIB_TARG} ALIAS ${LIB_TARG})
 
-# gcov instrumentation, scoped to AFV only (AURORA_COVERAGE option, see
-# scripts/afv-coverage.sh for the estimate). Test binaries add the matching
-# link flags in ctests/afv/CMakeLists.txt.
-if(AURORA_COVERAGE)
-    set(afv_coverage_sources "")
-    foreach(afv_src IN LISTS LIB_TARG_SOURCES)
-        if(afv_src MATCHES "/src/afv/")
-            list(APPEND afv_coverage_sources "${afv_src}")
-        endif()
-    endforeach()
-    set_source_files_properties(${afv_coverage_sources} PROPERTIES
-        COMPILE_OPTIONS "--coverage")
-endif()
-
 # Required so this .a can be linked into a .so
 set_target_properties(${LIB_TARG} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

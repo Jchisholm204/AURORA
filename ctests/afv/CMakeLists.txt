@@ -55,8 +55,9 @@ foreach(_body IN LISTS afv_body_files)
     )
     # Coverage: no per-target flags — the root AURORA_COVERAGE block adds
     # --coverage to the global exe/shared linker flags, which is what makes
-    # the instrumented aroc objects linkable. Test TUs stay uninstrumented
-    # (scripts/afv-coverage.sh estimates common/src/afv only).
+    # the instrumented aroc objects linkable. Test TUs stay uninstrumented;
+    # the root `coverage` target (gcovr) filters the report to first-party
+    # sources.
 
     # Discovery: after each build, run the binary's -ll listing and write it
     # out as one add_test() per test (exact -st filter, per-test scratch dir
