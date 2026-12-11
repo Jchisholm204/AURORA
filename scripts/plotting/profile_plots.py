@@ -24,8 +24,10 @@ import matplotlib.pyplot as plt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from profile_data import (  # noqa: E402
     BENCH_COLORS, BENCH_LABELS, BENCHES, DRAM_BYTES_PER_COUNT, ELEMENT_COLORS, EVENT_BRANCH, EVENT_CYCLES,
-    EVENT_DATA_CACHE_ACCESSES, EVENT_DRAM_CHANNEL_0, EVENT_DRAM_CHANNEL_1,
-    EVENT_DTLB_L1_MISS_L2_HIT, EVENT_DTLB_L2_MISS, EVENT_FLOPS, EVENT_FLOPS_SP,
+    EVENT_CACHE_DATA_ACCESSES, EVENT_CACHE_DATA_REFILLS, EVENT_DATA_CACHE_ACCESSES,
+    EVENT_DRAM_CHANNEL_0, EVENT_DRAM_CHANNEL_1, EVENT_DTLB_L1_MISS_L2_HIT, EVENT_DTLB_L2_MISS,
+    EVENT_FLOPS, EVENT_FLOPS_SP, EVENT_ICACHE_FETCHES, EVENT_ICACHE_L2_REFILLS,
+    EVENT_ICACHE_SYSTEM_REFILLS,
     EVENT_INSTRUCTIONS, EVENT_LOADS, EVENT_STORES, FIG_SIZE, FONT_SIZE_AXIS_LABELS,
     FONT_SIZE_TITLE, OUTPUT_DIR, SERIES, apply_publication_styles, app_key,
     bandwidth_intervals, dynamorio_footprint_bytes, dynamorio_pages, likwid_events,
@@ -312,6 +314,44 @@ def figure_load_store_ratio(series):
                  [(series.label, series.color, values)])
 
 
+def cache_counts(app, pass_name):
+    """ICACHE and DCACHE hits and misses of one application, summed over ranks and threads."""
+    fetches = likwid_events(app, EVENT_ICACHE_FETCHES, pass_name)
+    i_misses = (likwid_events(app, EVENT_ICACHE_L2_REFILLS, pass_name)
+                + likwid_events(app, EVENT_ICACHE_SYSTEM_REFILLS, pass_name))
+    d_accesses = likwid_events(app, EVENT_CACHE_DATA_ACCESSES, pass_name)
+    d_misses = likwid_events(app, EVENT_CACHE_DATA_REFILLS, pass_name)
+    return {"ICACHE hits": fetches - i_misses, "ICACHE misses": i_misses,
+            "DCACHE hits": d_accesses - d_misses, "DCACHE misses": d_misses}
+
+
+def hit_ratio(hits, misses):
+    total = hits + misses
+    return 100 * hits / total if total else float("nan")
+
+
+def figure_cache_hitmiss(series):
+    counts = [cache_counts(series_app(series, b), series.pass_name) for b in BENCHES]
+    names = ["ICACHE hits", "ICACHE misses", "DCACHE hits", "DCACHE misses"]
+    grouped_bars("likwid", f"cache_hitmiss_{series.slug}.png",
+                 f"Cache hits and misses: {series.label}", "Counts (millions)", bench_labels(),
+                 [(name, ELEMENT_COLORS[name], [c[name] / 1e6 for c in counts]) for name in names],
+                 note="CACHE and ICACHE groups, summed over ranks and hardware threads. "
+                      "ICACHE misses are L2 plus system refills; hits are fetches minus misses.",
+                 yscale="log")
+
+
+def figure_cache_hitratio(series):
+    counts = [cache_counts(series_app(series, b), series.pass_name) for b in BENCHES]
+    grouped_bars("likwid", f"cache_hitratio_{series.slug}.png",
+                 f"Cache hit ratios: {series.label}", "Hit ratio (%)", bench_labels(),
+                 [("ICACHE hit ratio", ELEMENT_COLORS["ICACHE hits"],
+                   [hit_ratio(c["ICACHE hits"], c["ICACHE misses"]) for c in counts]),
+                  ("DCACHE hit ratio", ELEMENT_COLORS["DCACHE hits"],
+                   [hit_ratio(c["DCACHE hits"], c["DCACHE misses"]) for c in counts])],
+                 note="Hits / (hits + misses) per application, from the ICACHE and CACHE groups.")
+
+
 # ==========================================
 # mpiP
 # ==========================================
@@ -455,6 +495,8 @@ def main():
         figure_memory_bandwidth(series)
         figure_tlb_misses(series)
         figure_tlb_miss_rate(series)
+        figure_cache_hitmiss(series)
+        figure_cache_hitratio(series)
         figure_dram_traffic(series)
         figure_memory_used(series)
         figure_load_store_ratio(series)

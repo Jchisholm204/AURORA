@@ -101,17 +101,17 @@ function ath_profiler_rank_shim(){
         # that match the recorded header.
         # LIKWID prints the column header to stdout, which the application owns,
         # so the header is recorded from a trivial run with the same events and cores.
-        likwid-perfctr -C "${ATH_CORES}" \
+        likwid-perfctr -f -C "${ATH_CORES}" \
             -g "DRAM_CHANNEL_0:DFC0,DRAM_CHANNEL_1:DFC1" \
             -t "${AURORA_LIKWID_INTERVAL:-100ms}" -O -- /bin/true 2>&1 \
             | grep -E '^# (HWThreads|GID)' > "${ATH_RANK_DIR}/BANDWIDTH_header.txt"
         exec 2>"${ATH_RANK_DIR}/BANDWIDTH_timeline.txt"
-        exec likwid-perfctr -C "${ATH_CORES}" \
+        exec likwid-perfctr -f -C "${ATH_CORES}" \
             -g "DRAM_CHANNEL_0:DFC0,DRAM_CHANNEL_1:DFC1" \
             -t "${AURORA_LIKWID_INTERVAL:-100ms}" -O \
             -- "$@"
     fi
-    exec likwid-perfctr -C "${ATH_CORES}" \
+    exec likwid-perfctr -f -C "${ATH_CORES}" \
         -g "${AURORA_LIKWID_GROUP}" \
         -O -o "${ATH_RANK_DIR}/${AURORA_LIKWID_GROUP}.csv" \
         -- "$@"

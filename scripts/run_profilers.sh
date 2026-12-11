@@ -35,11 +35,15 @@ PROFILE_PROCS='1'
 PROFILE_BACKEND_THREADS='16'
 
 # Toy problem sizes (see the sizing notes in each test script)
-PROFILE_HEATDIS_MEM='1'
-PROFILE_LULESH_SIZE='16'
+PROFILE_HEATDIS_MEM='16'
+PROFILE_HEATDIS_MEM_DYNAMORIO='1'
+PROFILE_LULESH_SIZE='40'
+PROFILE_LULESH_SIZE_DYNAMORIO='16'
 PROFILE_LULESH_ITERS='40'
-PROFILE_AMG_SIZE='10'
-PROFILE_MINIVITE_VERTICES='10000'
+PROFILE_AMG_SIZE='30'
+PROFILE_AMG_SIZE_DYNAMORIO='10'
+PROFILE_MINIVITE_VERTICES='180000'
+PROFILE_MINIVITE_VERTICES_DYNAMORIO='10000'
 
 # New benchmark sizes. Each parameter has a _DYNAMORIO variant that DynamoRIO uses
 # instead (one rank, smallest problem). The others run on the profiler's ranks
@@ -112,7 +116,7 @@ function _ath_submit_heatdis(){
         "heatdis_orig_${AURORA_PROFILER}" \
         '1' \
         "${AURORA_PROFILER_RUNS}" \
-        "${PROFILE_HEATDIS_MEM}" \
+        "$(_ath_profile_param HEATDIS_MEM)" \
         "${AURORA_PROFILER_PROCS}"
 }
 
@@ -133,7 +137,7 @@ function _ath_submit_lulesh(){
         "lulesh_orig_${AURORA_PROFILER}" \
         '1' \
         "${AURORA_PROFILER_RUNS}" \
-        "${PROFILE_LULESH_SIZE}" \
+        "$(_ath_profile_param LULESH_SIZE)" \
         "${PROCS}" \
         "${PROFILE_LULESH_ITERS}"
 }
@@ -146,7 +150,7 @@ function _ath_submit_amg(){
         "amg_orig_${AURORA_PROFILER}" \
         '1' \
         "${AURORA_PROFILER_RUNS}" \
-        "${PROFILE_AMG_SIZE}" \
+        "$(_ath_profile_param AMG_SIZE)" \
         "${AURORA_PROFILER_PROCS}"
 }
 
@@ -158,7 +162,7 @@ function _ath_submit_minivite(){
         "minivite_orig_${AURORA_PROFILER}" \
         '1' \
         "${AURORA_PROFILER_RUNS}" \
-        "${PROFILE_MINIVITE_VERTICES}" \
+        "$(_ath_profile_param MINIVITE_VERTICES)" \
         "${AURORA_PROFILER_PROCS}"
 }
 

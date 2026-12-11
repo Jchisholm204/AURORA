@@ -48,6 +48,10 @@ ELEMENT_COLORS = {
     "Stores": "#d62728",
     "L1 DTLB miss, L2 TLB hit": "#17becf",
     "L2 DTLB miss (page walk)": "#bcbd22",
+    "ICACHE hits": "#1f77b4",
+    "ICACHE misses": "#aec7e8",
+    "DCACHE hits": "#ff7f0e",
+    "DCACHE misses": "#ffbb78",
     "Mean": "#333333",
     "Median": "#8ea8c3",
     "Peak": "#d9b36c",
@@ -87,6 +91,11 @@ EVENT_DTLB_L2_MISS = ("TLB", "L1_DTLB_MISS_ANY_L2_MISS")
 EVENT_DATA_CACHE_ACCESSES = ("TLB", "DATA_CACHE_ACCESSES")
 EVENT_DRAM_CHANNEL_0 = ("MEM", "DRAM_CHANNEL_0")
 EVENT_DRAM_CHANNEL_1 = ("MEM", "DRAM_CHANNEL_1")
+EVENT_ICACHE_FETCHES = ("ICACHE", "ICACHE_FETCHES")
+EVENT_ICACHE_L2_REFILLS = ("ICACHE", "ICACHE_L2_REFILLS")
+EVENT_ICACHE_SYSTEM_REFILLS = ("ICACHE", "ICACHE_SYSTEM_REFILLS")
+EVENT_CACHE_DATA_ACCESSES = ("CACHE", "DATA_CACHE_ACCESSES")
+EVENT_CACHE_DATA_REFILLS = ("CACHE", "DATA_CACHE_REFILLS_ALL")
 # One DRAM channel count is one 64-byte transfer. LIKWID's derived "Memory data
 # volume" metric applies an extra channel factor that gives ~74 GB/s on this
 # two-channel machine, so the raw counts are used instead.
