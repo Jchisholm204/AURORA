@@ -9,7 +9,7 @@
 #
 # Test discovery is build-time and binary-driven (the standard
 # discover-tests pattern, like gtest_discover_tests): each binary's
-# POST_BUILD runs `test_afv_<surface> -ll`, the shared ctests/cpputest_discover.cmake
+# POST_BUILD runs `afv_test_<surface> -ll`, the shared ctests/cpputest_discover.cmake
 # turns the listing into a CTest include file, and TEST_INCLUDE_FILES makes
 # ctest read it. The binary is the single source of truth, so there is no
 # list to drift and no reconfigure when tests are added. Known gap (documented
@@ -32,12 +32,14 @@ foreach(_body IN LISTS afv_body_files)
     get_filename_component(_name "${_body}" NAME_WE)
     string(REGEX REPLACE "^test_afv_" "" surface "${_name}")
 
-    add_executable(test_afv_${surface}
+    # Target is afv_test_<surface>, not test_afv_<surface>: the latter collides
+    # with the legacy tests/afv/ executables (CMake target names are global).
+    add_executable(afv_test_${surface}
         ${CMAKE_CURRENT_SOURCE_DIR}/../cpputest_main.cpp
         test_afv_${surface}_reg.cpp
         test_afv_${surface}.c
     )
-    target_link_libraries(test_afv_${surface} PRIVATE
+    target_link_libraries(afv_test_${surface} PRIVATE
         ${COMMON_LIBRARIES}
         ${CMAKE_PROJECT_NAME}::ucx
         ${CMAKE_PROJECT_NAME}::aroc
@@ -48,7 +50,7 @@ foreach(_body IN LISTS afv_body_files)
     # malloc-interception macros into anything linking CppUTest; an
     # intercepted free() of an untracked pointer fails the test AND skips
     # the free. Opt the test TUs out so test and library share one allocator.
-    target_compile_definitions(test_afv_${surface} PRIVATE
+    target_compile_definitions(afv_test_${surface} PRIVATE
         CPPUTEST_USE_MALLOC_MACROS
     )
     # Coverage: no per-target flags — the root AURORA_COVERAGE block adds
@@ -62,10 +64,10 @@ foreach(_body IN LISTS afv_body_files)
     # tests need no CMake annotation — their "why" lives in the in-source
     # "Bug ledger (RED)" banner blocks.
     set(_include "${CMAKE_CURRENT_BINARY_DIR}/${surface}_tests.cmake")
-    add_custom_command(TARGET test_afv_${surface} POST_BUILD
+    add_custom_command(TARGET afv_test_${surface} POST_BUILD
         COMMAND ${CMAKE_COMMAND}
             -DSUITE=afv
-            -DBINARY=$<TARGET_FILE:test_afv_${surface}>
+            -DBINARY=$<TARGET_FILE:afv_test_${surface}>
             -DSURFACE=${surface}
             -DOUTPUT=${_include}
             -DSCRATCH_ROOT=${AURORA_CTEST_DIR}

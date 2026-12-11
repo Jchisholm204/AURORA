@@ -115,7 +115,7 @@ Non-obvious mechanics — all learned the hard way, don't re-derive them:
    manual binary run must set it or go through ctest.
 4. **Discovery is build-time, from the binary** (the standard
    discover-tests pattern, like `gtest_discover_tests`): a POST_BUILD step
-   runs `test_afv_<surface> -ll`, and the shared `ctests/cpputest_discover.cmake`
+   runs `afv_test_<surface> -ll`, and the shared `ctests/cpputest_discover.cmake`
    writes the
    listing out as one `add_test()` per test into a CTest include file that
    the directory's `TEST_INCLUDE_FILES` property makes ctest read. The
