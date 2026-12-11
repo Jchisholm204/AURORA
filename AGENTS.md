@@ -118,7 +118,7 @@ grep -rn "arm_" common/include/arm common/src/arm
 Read the agent docs before building or running anything:
 
 - `docs/agent/building.md` — where the code is, how to compile it
-- `docs/agent/sandbox.md` — sandbox provisioning and known limitations
+- `docs/agent/sandbox.md` — sandbox provisioning and known limitations (only applies if you are in a limited sandbox)
 - `docs/agent/ctest.md` — the CTest correctness pipeline; required reading before adding tests (all new tests must use proper CTest integration)
 
 ## Guardrails
@@ -126,3 +126,4 @@ Read the agent docs before building or running anything:
 - Do not modify `results/`, `checkpoints/`, or `build/`; build into `/tmp/opencode`.
 - Prefer `grep`/`glob` over reading whole files, and exclude the directories above
   from recursive scans.
+- Do not commit to or change the git tree without explicit approval for every commit.
