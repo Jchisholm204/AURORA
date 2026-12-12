@@ -111,8 +111,8 @@ mutagen can rename or add files, and stale objects mask breakage.
 
 ### Base package only (no tests)
 
-The Makefile offers no way to pass extra `-D` flags, and `-DBUILD_TESTING=ON` is
-hardcoded. To skip the tests, bypass `gen_cmake_host` and configure directly:
+The Makefile passes through only `BUILD_TYPE` and `ASAN`; `-DBUILD_TESTING=ON`
+is hardcoded. To skip the tests, bypass `gen_cmake_host` and configure directly:
 
 ```bash
 cd /Documents/AURORA

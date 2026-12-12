@@ -94,6 +94,34 @@ else()
     list(APPEND GENERIC_COMPILE_OPTIONS -O2)
 endif()
 
+# AddressSanitizer + LeakSanitizer memory checking for the first-party
+# targets. Like coverage, it rides GENERIC_COMPILE_OPTIONS (consumed by aroc,
+# aul, server, ael_listener) so there are no per-target flags; the ASan
+# runtime is linked into every executable/shared library via the linker flags
+# below. This turns `ctest` into an automatic memory gate: any definite leak
+# (LeakSanitizer) or heap error (AddressSanitizer) in any test fails that
+# test, with the sanitizer report in the ctest output. Requires BUILD_TESTING;
+# CppUTest's own leak detector is disabled under this mode because it
+# conflicts with ASan's interception (see ctests/CMakeLists.txt).
+# Usage: cmake -DAURORA_ASAN=ON ... && ctest. See docs/agent/ctest.md.
+option(AURORA_ASAN "Build with AddressSanitizer/LeakSanitizer memory checking" OFF)
+if(AURORA_ASAN)
+    if(NOT BUILD_TESTING)
+        message(WARNING
+            "AURORA_ASAN=ON with BUILD_TESTING=OFF: first-party code is "
+            "instrumented but no tests run, so no leak checks occur")
+    endif()
+    # -fsanitize=address rides GENERIC_COMPILE_OPTIONS so every first-party
+    # target consuming it (aroc, aul, server, ael_listener) is instrumented.
+    # -fno-omit-frame-pointer keeps sanitizer stacks symbolizable.
+    list(APPEND GENERIC_COMPILE_OPTIONS -fsanitize=address -fno-omit-frame-pointer)
+    # The instrumented code references ASan runtime symbols (__asan_*); every
+    # linked executable and shared library needs libasan, which
+    # -fsanitize=address adds at link time.
+    string(APPEND CMAKE_EXE_LINKER_FLAGS " -fsanitize=address")
+    string(APPEND CMAKE_SHARED_LINKER_FLAGS " -fsanitize=address")
+endif()
+
 # Libraries
 include(${CMAKE_SOURCE_DIR}/cmake/FindUCX.cmake)
 include(${CMAKE_SOURCE_DIR}/cmake/FindMPI.cmake)

@@ -130,8 +130,9 @@ Non-obvious mechanics — all learned the hard way, don't re-derive them:
    it is silently not registered — review body and reg file together.
    `ctest -N` lists everything registered (after the first build).
 5. CppUTest leak detection only tracks allocations made in test TUs (the
-   interception is compile-time); it never fails pure-C binaries. Use an
-   ASan/LSan build for AFV-internal leaks/UAF — not CppUTest.
+   interception is compile-time); it never fails pure-C binaries. The real
+   memory gate is the ASan/LSan build mode below, which force-disables
+   CppUTest's detector (the two conflict) — see "Sanitizers (optional)".
 
 ## Red tests (AFV bug ledger)
 
@@ -174,8 +175,9 @@ const afv_metadata_t *bad = afv_read_metadata(h, 1, "sz"); /* OOB here */
 
 Build it with `clang -fsanitize=address -g -O0` against
 `common/src/afv/afv.c`, `common/src/afv/afv_metadata.c`, and
-`common/log.c/src/log.c` (`-Icommon/include -Icommon/log.c/src`); the system
-gcc has no ASan runtime, use clang. Plain build: clean NULL. ASan build:
+`common/log.c/src/log.c` (`-Icommon/include -Icommon/log.c/src`); clang
+bundles its ASan runtime, while the system gcc needs the separate `libasan`
+package (see Sanitizers section). Plain build: clean NULL. ASan build:
 heap-buffer-overflow. Fix direction: validate `metadata_size` against
 `afv_metadata_size(n_regions)` before the malloc and `ptr_init`, not after.
 
@@ -206,6 +208,53 @@ first-party sources (`common/src`, `lib/src`, `server/src`): vendored
 excluded. Only AFV has a suite today, so `aul`/server read ~0% until their
 suites land — a threshold gate needs per-component scopes, or report-only
 until then.
+
+## Sanitizers (optional) — the leak gate
+
+`-DAURORA_ASAN=ON` (root `CMakeLists.txt`) appends
+`-fsanitize=address -fno-omit-frame-pointer` to `GENERIC_COMPILE_OPTIONS`
+(same ride as coverage: `aroc`, `aul`, `aurora_remote_engine`,
+`ael_listener` are instrumented, no per-target flags) and appends
+`-fsanitize=address` to the global exe/shared linker flags so every binary
+links the ASan runtime. In this mode a single `ctest` run is the automatic
+memory gate: LeakSanitizer fails any test still holding a definite leak at
+exit, AddressSanitizer fails on heap errors (overflow, use-after-free,
+double-free), and the sanitizer report appears in the ctest output.
+
+```zsh
+make ASAN=ON test                        # Makefile passthrough
+# or manually: configure with -DAURORA_ASAN=ON -DBUILD_TESTING=ON,
+# build, then ctest --test-dir <dir> --output-on-failure
+```
+
+- **Cost**: ~1.3× the ctest suite wall time, measured (1.9 s → 2.5 s over
+  the 41 afv tests; valgrind is ~35× per test). Fedora quirk: GCC's ASan
+  runtime ships as a separate `libasan` package matching the gcc version —
+  if linking fails with `cannot find /usr/lib64/libasan.so.*`, run
+  `sudo dnf install libasan` (clang bundles its own runtime).
+- **CppUTest's own leak detector is force-disabled in this mode**
+  (`ctests/CMakeLists.txt`): its malloc interception conflicts with ASan's
+  and makes every test fail with bogus leaks. Normal builds keep it.
+- **Test TUs stay uninstrumented** (coverage precedent): memory-access errors
+  are caught inside first-party code only, but LSan's allocator interception
+  is process-wide, so leaks and bad frees anywhere — including inside UCX —
+  still fail the test.
+- **CppUTest failure-record leaks are suppressed** via
+  `ctests/lsan_suppressions.txt` (pattern `leak:TestMemoryAllocator`), wired
+  by the Makefile's `LSAN_OPTIONS` prefix on the ctest line — inert in normal
+  builds. A failed `CHECK` builds a failure record whose `SimpleString`
+  buffers the test-abort longjmp never frees (upstream cpputest#1270:
+  "really really really hard to fix"). AURORA never allocates through CppUTest's
+  test allocator, so the pattern hides framework noise only; real program
+  leaks still fail the run.
+- **The red ledger stays red**: the six known-failing tests still fail — four
+  on their assertions plus genuine `afv_*` leak reports,
+  `persist.read_latest_dashed_name` on its assertion alone (its only leak was
+  suppressed framework noise), and `negative_group_id_roundtrip` (the `%v`
+  bug) crashes with an ASan SEGV report. Green tests must stay green — a leak
+  failure there is a real regression, not noise.
+- Valgrind remains the manual debugging tool for plain builds; ASan/LSan is
+  the automated gate.
 
 ## Reference implementation
 
