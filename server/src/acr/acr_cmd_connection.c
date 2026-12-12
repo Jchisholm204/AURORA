@@ -15,7 +15,7 @@
 #include "ael/ael.h"
 #include "aim.h"
 #include "log.h"
-#include "operating_configuration.h"
+#include "aoc/aoc.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -90,7 +90,8 @@ void *acr_cmd_connection_up(void *arg) {
         return NULL;
     }
 
-    opconf_t *pConfig = aoc_ptr_init(ads_data_rx->config.data);
+    aoc_hndl *pConfig =
+        aoc_ptr_init(ads_data_rx->config.data, ads_data_rx->config.size);
     if (!pConfig) {
         log_error("No/Invalid Configuration??");
         acn_destroy_instance(&pCli->pACN);
@@ -100,11 +101,11 @@ void *acr_cmd_connection_up(void *arg) {
         return NULL;
     }
 
-    log_debug("connection=(rank=%d gid=%d gsize=%d) "
-              "chkpt_opts(ec=%d pp=%s) log=(n=%d)",
-              pConfig->rank, pConfig->group.id, pConfig->group.size,
-              pConfig->chkpt_opts.use_error_correction,
-              pConfig->chkpt_opts.persistent_path, pConfig->log_opts.n_clients);
+    log_debug("connection=(rank=%lu gid=%lu gsize=%lu) "
+              "chkpt_opts(pp=%s) log=(n=%zu)",
+              aoc_get_rank(pConfig), aoc_get_group_id(pConfig),
+              aoc_get_group_size(pConfig), aoc_get_persistent_path(pConfig),
+              aoc_get_logging_clients_size(pConfig));
 
     int aci_status = 0;
     BENCH("aci_connect", {
@@ -116,7 +117,7 @@ void *acr_cmd_connection_up(void *arg) {
         acn_destroy_instance(&pCli->pACN);
         aci_destroy_instance(&pCli->pACI);
         aim_remove_entry(pCtx->pAIM, pCli);
-        aoc_free(&pConfig);
+        aoc_destroy_instance(&pConfig);
         (void) _acr_ctx_release_retry(pCtx, 2);
         return NULL;
     }
@@ -128,7 +129,7 @@ void *acr_cmd_connection_up(void *arg) {
         acn_destroy_instance(&pCli->pACN);
         aci_destroy_instance(&pCli->pACI);
         aim_remove_entry(pCtx->pAIM, pCli);
-        aoc_free(&pConfig);
+        aoc_destroy_instance(&pConfig);
         (void) _acr_ctx_release_retry(pCtx, 2);
         return NULL;
     }
@@ -141,17 +142,17 @@ void *acr_cmd_connection_up(void *arg) {
         acn_destroy_instance(&pCli->pACN);
         aci_destroy_instance(&pCli->pACI);
         aim_remove_entry(pCtx->pAIM, pCli);
-        aoc_free(&pConfig);
+        aoc_destroy_instance(&pConfig);
         (void) _acr_ctx_release_retry(pCtx, 2);
         return NULL;
     }
 
     BENCH("afv", {
-        pCli->pAFV =
-            afv_create_instance(pConfig->rank, pConfig->group.id,
-                                pConfig->group.size,
-                                pConfig->chkpt_opts.persistent_path,
-                                pConfig->chkpt_opts.use_error_correction);
+        // Error correction is not implemented in the AOC v0.2.0 API
+        pCli->pAFV = afv_create_instance(
+            aoc_get_rank(pConfig), aoc_get_group_id(pConfig),
+            (int64_t) aoc_get_group_size(pConfig),
+            (char *) aoc_get_persistent_path(pConfig), false);
     });
 
     if (!pCli->pAFV) {
@@ -161,25 +162,31 @@ void *acr_cmd_connection_up(void *arg) {
         aci_destroy_instance(&pCli->pACI);
         ael_destroy_instance(&pCli->pAEL);
         aim_remove_entry(pCtx->pAIM, pCli);
-        aoc_free(&pConfig);
+        aoc_destroy_instance(&pConfig);
         (void) _acr_ctx_release_retry(pCtx, 2);
         return NULL;
     }
 
-    // AEL - mirror lib/src/aul_init.c lines 90-110
-    pCli->pAEL = ael_create_instance(eAEL_ORIGIN_ARE, 0, pConfig->group.id,
-                                     pConfig->group.size, 0,
-                                     pConfig->log_opts.n_clients);
+    // AEL - mirror lib/src/aul_init.c
+    pCli->pAEL = ael_create_instance(eAEL_ORIGIN_ARE, 0,
+                                     aoc_get_group_id(pConfig),
+                                     aoc_get_group_size(pConfig), 0,
+                                     aoc_get_logging_clients_size(pConfig));
 
     if (!pCli->pAEL) {
         log_warn("External Logging Disabled");
     }
 
-    for (size_t i = 0;
-         i < pConfig->log_opts.n_clients && pConfig->log_opts.cli_list; i++) {
-        eAEL_error err =
-            ael_add_recipient(pCli->pAEL, pConfig->log_opts.cli_list[i].ip,
-                              pConfig->log_opts.cli_list[i].port);
+    const aoc_connection_t *log_clients = aoc_get_logging_clients(pConfig);
+    size_t n_log_clients = aoc_get_logging_clients_size(pConfig);
+    for (size_t i = 0; i < n_log_clients && log_clients; i++) {
+        const char *ip = aoc_connection_get_ip(&log_clients[i]);
+        if (!ip) {
+            log_warn("external logger %zu has no IP", i);
+            continue;
+        }
+        eAEL_error err = ael_add_recipient(
+            pCli->pAEL, ip, aoc_connection_get_port(&log_clients[i]));
         if (err != eAEL_OK) {
             log_error("Failed to add AEL recipient %zu: 0x%x", i, err);
         }
@@ -195,7 +202,7 @@ void *acr_cmd_connection_up(void *arg) {
     }
 
     // Free the configuration chunk
-    aoc_free(&pConfig);
+    aoc_destroy_instance(&pConfig);
 
     if (ads_data_rx) {
         free(ads_data_rx);

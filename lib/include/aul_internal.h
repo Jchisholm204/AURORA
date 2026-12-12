@@ -17,9 +17,9 @@
 #include "afv/afv.h"
 #include "ael/ael.h"
 #include "arm/arm.h"
+#include "aoc/aoc.h"
 #include "aul.h"
 #include "aul_configuration.h"
-#include "operating_configuration.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,7 +32,7 @@ struct aurora_user_library_context {
     arm_hndl *pARM;
     afv_hndl *pAFV;
     ael_hndl *pAEL;
-    struct aurora_operating_configuration *pConfig;
+    aoc_hndl *pConfig;
 };
 
 extern struct aurora_user_library_context _aul_ctx;

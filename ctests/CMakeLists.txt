@@ -26,3 +26,4 @@ set(SCRATCH_ROOT_DIR "/tmp/aurora-ctest"
     CACHE PATH "Root directory for CTest scratch data")
 
 add_subdirectory(afv)
+add_subdirectory(aoc)
