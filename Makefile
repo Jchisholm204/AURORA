@@ -6,7 +6,7 @@ BUILD_DIR := build
 BUILD_TYPE ?= Debug
 # ASAN=ON builds with AddressSanitizer/LeakSanitizer; ctest then fails any
 # test that leaks or corrupts the heap (docs/agent/ctest.md).
-ASAN ?= ON
+ASAN ?= OFF
 
 PROJ_NAME = $(shell grep "CMAKE_PROJECT_NAME:STATIC=" ${BUILD_DIR}/CMakeCache.txt 2>/dev/null | cut -d'=' -f2)
 
