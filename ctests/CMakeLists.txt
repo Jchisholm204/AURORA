@@ -19,4 +19,10 @@ set(CPPUTEST_EXTENSIONS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_SOURCE_DIR}/ctests/cpputest
                  ${CMAKE_BINARY_DIR}/ctests/cpputest)
 
+# Root of the scratch area correctness tests write to (checkpoint files,
+# logs); each suite hangs its own subdir off this. Override per machine at
+# configure time: cmake -DSCRATCH_ROOT_DIR=/scratch/aurora-ctest ...
+set(SCRATCH_ROOT_DIR "/tmp/aurora-ctest"
+    CACHE PATH "Root directory for CTest scratch data")
+
 add_subdirectory(afv)

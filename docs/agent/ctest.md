@@ -10,18 +10,18 @@ rules every new test must follow. For building, see
 |---|---|
 | `ctests/` | Correctness suites registered with CTest (currently `afv/`); `cpputest_main.cpp` + `cpputest_discover.cmake` are shared by all suites |
 | `tests/` | Runtime and benchmark suites (heatdis, block_test, ael, ...) — compiled with `BUILD_TESTING`, not run by CTest |
-| `cmake/testing.cmake` | Central CTest configuration: `AURORA_CTEST_DIR`, the scratch root |
 | `scripts/` | Cluster/runtime test drivers (zsh) — heavy benchmarks live here, not in CTest |
 
 ## How the wiring works
 
 Root `CMakeLists.txt`, inside `if(BUILD_TESTING)`:
 
-1. `include(cmake/testing.cmake)` — defines `AURORA_CTEST_DIR` (cache `PATH`,
-   default `/tmp/aurora-ctest`; override per machine with
-   `-DAURORA_CTEST_DIR=...`)
-2. `enable_testing()` — makes CTest generate its test files in the build tree
-3. `add_subdirectory(tests)` and `add_subdirectory(ctests)`
+1. `enable_testing()` — makes CTest generate its test files in the build tree
+2. `add_subdirectory(tests)` and `add_subdirectory(ctests)`
+
+The scratch root is defined at the top of `ctests/CMakeLists.txt` as
+`SCRATCH_ROOT_DIR` (cache `PATH`, default `/tmp/aurora-ctest`; override per
+machine with `-DSCRATCH_ROOT_DIR=...`).
 
 Correctness suites are proper CMake subprojects: `ctests/CMakeLists.txt` does
 `add_subdirectory(<suite>)`, and each suite's own `CMakeLists.txt` declares its
@@ -46,7 +46,7 @@ test.
 2. **Correctness suites live in `ctests/`**; runtime/benchmark suites stay in
    `tests/`. If a test verifies code behavior and can run on a single node,
    it belongs in `ctests/`.
-3. **Scratch data goes under `${AURORA_CTEST_DIR}/<suite>` only** — never in
+3. **Scratch data goes under `${SCRATCH_ROOT_DIR}/<suite>` only** — never in
    the source or build trees. If the library requires its test directory to
    exist up front (AFV fails fatally on a missing directory and never creates
    it), the suite's CMake creates it at build time (AFV: the discovery helper
@@ -264,4 +264,4 @@ discovery (35 green + 6 red), per-test scratch subdirectories, labels, and
 timeouts. `ctests/cpputest_main.cpp` and `ctests/cpputest_discover.cmake`
 are shared by every suite — never copy them per suite; copying the suite's
 `CMakeLists.txt` and renaming is the whole new-suite procedure.
-`cmake/testing.cmake` holds the one configurable knob (`AURORA_CTEST_DIR`).
+`ctests/CMakeLists.txt` defines the one configurable knob (`SCRATCH_ROOT_DIR`, the scratch root).

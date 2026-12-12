@@ -61,7 +61,7 @@ foreach(_body IN LISTS afv_body_files)
 
     # Discovery: after each build, run the binary's -ll listing and write it
     # out as one add_test() per test (exact -st filter, per-test scratch dir
-    # pre-created by the helper under AURORA_CTEST_DIR). Red (bug ledger)
+    # pre-created by the helper under SCRATCH_ROOT_DIR). Red (bug ledger)
     # tests need no CMake annotation — their "why" lives in the in-source
     # "Bug ledger (RED)" banner blocks.
     set(_include "${CMAKE_CURRENT_BINARY_DIR}/${surface}_tests.cmake")
@@ -71,7 +71,7 @@ foreach(_body IN LISTS afv_body_files)
             -DBINARY=$<TARGET_FILE:afv_test_${surface}>
             -DSURFACE=${surface}
             -DOUTPUT=${_include}
-            -DSCRATCH_ROOT=${AURORA_CTEST_DIR}
+            -DSCRATCH_ROOT_DIR=${SCRATCH_ROOT_DIR}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/../cpputest_discover.cmake
     )
     set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${_include}")

@@ -140,8 +140,6 @@ add_subdirectory(common)
 add_subdirectory(server)
 add_subdirectory(lib)
 if(BUILD_TESTING)
-    # Central CTest configuration (scratch directory etc.)
-    include(${CMAKE_SOURCE_DIR}/cmake/testing.cmake)
     # Register tests for CTest (ctest --test-dir <build>)
     enable_testing()
     # Adds all test Subprojects
