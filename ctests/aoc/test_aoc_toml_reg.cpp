@@ -7,7 +7,7 @@
  *        actual test from this translation unit (TestHarness_c.h pattern).
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -23,8 +23,10 @@ TEST_GROUP_C_WRAPPER(toml)
 
 TEST_C_WRAPPER(toml, load_full)
 TEST_C_WRAPPER(toml, load_minimal_defaults)
+TEST_C_WRAPPER(toml, load_watchdog_zero)
 TEST_C_WRAPPER(toml, load_missing_file)
 TEST_C_WRAPPER(toml, load_bad_toml)
+TEST_C_WRAPPER(toml, load_wrong_type_rejected)
 TEST_C_WRAPPER(toml, load_too_many_loggers)
 TEST_C_WRAPPER(toml, load_hostname_logger)
 TEST_C_WRAPPER(toml, load_hostname_fallback)

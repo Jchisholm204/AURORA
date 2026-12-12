@@ -6,7 +6,7 @@
  *        configuration for a client connection
  * @version 0.2
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -20,17 +20,34 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Overridable compile-time constants
+#ifndef BIT
+#define BIT(x) ((1) << (x))
+#endif
+
 #ifndef AOC_MAX_CLIENTS
 #define AOC_MAX_CLIENTS 256
 #endif
 
 // Compiled-in defaults, used when a configuration option is omitted (or set
-// to its *_NULL value)
+// to its *_NULL value). Override at compile time with -D<name>=<value>.
+#ifndef AOC_WATCHDOG_INTERVAL_DEFAULT
 #define AOC_WATCHDOG_INTERVAL_DEFAULT 10
+#endif
+#ifndef AOC_WATCHDOG_RETRIES_DEFAULT
 #define AOC_WATCHDOG_RETRIES_DEFAULT 2
-
-#ifndef BIT
-#define BIT(x) ((1) << (x))
+#endif
+#ifndef eAOC_LOG_LEVEL_DEFAULT
+#define eAOC_LOG_LEVEL_DEFAULT eAOC_LOG_LEVEL_INFO
+#endif
+#ifndef eAOC_CKPTSTRAT_DEFAULT
+#define eAOC_CKPTSTRAT_DEFAULT eAOC_CKPTSTRAT_FULL
+#endif
+#ifndef eAOC_MEMSTRAT_DEFAULT
+#define eAOC_MEMSTRAT_DEFAULT eAOC_MEMSTRAT_ALL
+#endif
+#ifndef eAOC_RESTORESTRAT_DEFAULT
+#define eAOC_RESTORESTRAT_DEFAULT eAOC_RESTORESTRAT_LOCAL
 #endif
 
 enum aurora_operating_configuration_error_e {
@@ -58,16 +75,12 @@ enum aurora_operating_configuration_log_level_e {
     eAOC_LOG_LEVEL_FATAL,
 };
 
-#define eAOC_LOG_LEVEL_DEFAULT eAOC_LOG_LEVEL_INFO
-
 enum aurora_operating_configuration_ckptstrat_e {
     // Unset: getters resolve to eAOC_CKPTSTRAT_DEFAULT
     eAOC_CKPTSTRAT_NULL = 0,
     eAOC_CKPTSTRAT_FULL,
     eAOC_CKPTSTRAT_INCREMENTAL,
 };
-
-#define eAOC_CKPTSTRAT_DEFAULT eAOC_CKPTSTRAT_FULL
 
 enum aurora_operating_configuration_memstrat_e {
     // Unset: getters resolve to eAOC_MEMSTRAT_DEFAULT
@@ -76,16 +89,12 @@ enum aurora_operating_configuration_memstrat_e {
     eAOC_MEMSTRAT_POOL,
 };
 
-#define eAOC_MEMSTRAT_DEFAULT eAOC_MEMSTRAT_ALL
-
 enum aurora_operating_configuration_restorestrat_e {
     // Unset: getters resolve to eAOC_RESTORESTRAT_DEFAULT
     eAOC_RESTORESTRAT_NULL = 0,
     eAOC_RESTORESTRAT_LOCAL,
     eAOC_RESTORESTRAT_REMOTE,
 };
-
-#define eAOC_RESTORESTRAT_DEFAULT eAOC_RESTORESTRAT_LOCAL
 
 typedef enum aurora_operating_configuration_error_e eAOC_error;
 typedef enum aurora_operating_configuration_log_level_e eAOC_log_level;
@@ -145,7 +154,7 @@ typedef struct aurora_operating_configuration aoc_hndl;
  * @param persistent_path Path for persistent checkpoints and metadata
  *        (required)
  * @param watchdog_interval Seconds between server liveliness checks
- *        (<= 0 selects the compiled default)
+ *        (0 disables the watchdog; < 0 selects the compiled default)
  * @param watchdog_retries Retries before declaring a client dead
  *        (< 0 selects the compiled default)
  * @param auto_are_launch Attempt to launch the ARE on the backend
@@ -234,7 +243,7 @@ extern uint64_t aoc_get_group_size(const aoc_hndl *pConfig);
  */
 extern const char *aoc_get_persistent_path(const aoc_hndl *pConfig);
 
-/** @brief Get the watchdog interval in seconds */
+/** @brief Get the watchdog interval in seconds (0 disables the watchdog) */
 extern int aoc_get_watchdog_interval(const aoc_hndl *pConfig);
 
 /** @brief Get the number of watchdog retries before declaring a client dead */

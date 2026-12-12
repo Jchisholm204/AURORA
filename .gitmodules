@@ -4,3 +4,6 @@
 [submodule "ctests/cpputest"]
 	path = ctests/cpputest
 	url = https://github.com/cpputest/cpputest.git
+[submodule "common/tomlc17"]
+	path = common/tomlc17
+	url = https://github.com/cktan/tomlc17.git

@@ -2,12 +2,12 @@
  * @file test_aoc_toml.c
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author Qwen4-35B-A3B OpenCode Free
- * @brief AOC TOML-loading correctness tests (aoc_init.c): full configuration
+ * @brief AOC TOML-loading correctness tests (aoc_toml.c): full configuration
  *        from the spec example, minimal-file defaults, missing/invalid
  *        files, and hostname-based logger resolution.
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -54,7 +54,7 @@ TEST_C(toml, load_full)
     (void) snprintf(content, sizeof(content),
                     "[checkpointing]\n"
                     "persistent_path = \"%s/ckpts\"\n"
-                    "error_correction = false\n"
+                    "checksum = false\n"
                     "\n"
                     "[remote_engine]\n"
                     "auto_launch = false\n"
@@ -204,6 +204,33 @@ TEST_C(toml, load_minimal_defaults)
     aoc_destroy_instance(&h);
 }
 
+// An explicit watchdog_interval = 0 turns the watchdog off; omitting the key
+// keeps the compiled default (load_minimal_defaults).
+TEST_C(toml, load_watchdog_zero)
+{
+    char content[1024];
+    (void) snprintf(content, sizeof(content),
+                    "[checkpointing]\n"
+                    "persistent_path = \"%s/ckpts\"\n"
+                    "\n"
+                    "[remote_engine]\n"
+                    "watchdog_interval = 0\n",
+                    g_scratch);
+
+    char *toml_path = aoc_test_write_toml("watchdog_zero.toml", content);
+    CHECK_C(toml_path != NULL);
+
+    aoc_hndl *h = toml_path ? aoc_load_instance(toml_path, 0, 0, 1) : NULL;
+    CHECK_C(h != NULL);
+    if (!h) {
+        return;
+    }
+
+    CHECK_EQUAL_C_INT(0, aoc_get_watchdog_interval(h));
+
+    aoc_destroy_instance(&h);
+}
+
 // A path that does not exist is rejected, never crashes.
 TEST_C(toml, load_missing_file)
 {
@@ -228,6 +255,71 @@ TEST_C(toml, load_bad_toml)
         aoc_test_write_toml("nopath.toml", "[remote_engine]\nport = 1\n");
     CHECK_C(nopath != NULL);
     CHECK_C(nopath ? aoc_load_instance(nopath, 0, 0, 1) == NULL : 0);
+}
+
+// A known key configured with the wrong type is a hard error, not a silent
+// fallback to the default: required key, optional scalars, strategies, and
+// keys inside a logger entry all reject the load.
+TEST_C(toml, load_wrong_type_rejected)
+{
+    char content[1024];
+
+    // Required key with the wrong type
+    (void) snprintf(content, sizeof(content),
+                    "[checkpointing]\n"
+                    "persistent_path = 42\n");
+    char *bad = aoc_test_write_toml("badtype_pp.toml", content);
+    CHECK_C(bad != NULL);
+    CHECK_C(bad ? aoc_load_instance(bad, 0, 0, 1) == NULL : 0);
+
+    // Optional int key with a string value
+    (void) snprintf(content, sizeof(content),
+                    "[checkpointing]\n"
+                    "persistent_path = \"%s/ckpts\"\n"
+                    "\n"
+                    "[remote_engine]\n"
+                    "watchdog_interval = \"ten\"\n",
+                    g_scratch);
+    bad = aoc_test_write_toml("badtype_wd.toml", content);
+    CHECK_C(bad != NULL);
+    CHECK_C(bad ? aoc_load_instance(bad, 0, 0, 1) == NULL : 0);
+
+    // Optional bool key with an int value
+    (void) snprintf(content, sizeof(content),
+                    "[checkpointing]\n"
+                    "persistent_path = \"%s/ckpts\"\n"
+                    "\n"
+                    "[remote_engine]\n"
+                    "auto_launch = 1\n",
+                    g_scratch);
+    bad = aoc_test_write_toml("badtype_al.toml", content);
+    CHECK_C(bad != NULL);
+    CHECK_C(bad ? aoc_load_instance(bad, 0, 0, 1) == NULL : 0);
+
+    // Strategy key with the wrong type
+    (void) snprintf(content, sizeof(content),
+                    "[checkpointing]\n"
+                    "persistent_path = \"%s/ckpts\"\n"
+                    "\n"
+                    "[strategies]\n"
+                    "checkpointing = 1\n",
+                    g_scratch);
+    bad = aoc_test_write_toml("badtype_strat.toml", content);
+    CHECK_C(bad != NULL);
+    CHECK_C(bad ? aoc_load_instance(bad, 0, 0, 1) == NULL : 0);
+
+    // Wrong-typed key inside a logger entry
+    (void) snprintf(content, sizeof(content),
+                    "[checkpointing]\n"
+                    "persistent_path = \"%s/ckpts\"\n"
+                    "\n"
+                    "[[external_logger]]\n"
+                    "ip = \"127.0.0.1\"\n"
+                    "port = \"9000\"\n",
+                    g_scratch);
+    bad = aoc_test_write_toml("badtype_logger.toml", content);
+    CHECK_C(bad != NULL);
+    CHECK_C(bad ? aoc_load_instance(bad, 0, 0, 1) == NULL : 0);
 }
 
 // A logger list longer than AOC_MAX_CLIENTS is clamped (with a warning),

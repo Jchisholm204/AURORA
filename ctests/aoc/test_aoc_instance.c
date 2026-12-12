@@ -157,7 +157,7 @@ TEST_C(instance, defaults)
                     g_scratch);
 
     aoc_hndl *h = aoc_create_instance(
-        0, 0, 1, ckpt_path, 0, -1, false, true, (aoc_connection_t) {0}, NULL,
+        0, 0, 1, ckpt_path, -1, -1, false, true, (aoc_connection_t) {0}, NULL,
         eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 0,
         eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
     CHECK_C(h != NULL);
@@ -200,6 +200,30 @@ TEST_C(instance, defaults)
 
 // A client list larger than AOC_MAX_CLIENTS is clamped (with a warning),
 // never overflowed into the block.
+// A watchdog interval of 0 turns the watchdog off: it is stored as-is and
+// never replaced by the compiled default.
+TEST_C(instance, watchdog_zero_disables)
+{
+    char ckpt_path[512];
+    (void) snprintf(ckpt_path, sizeof(ckpt_path), "%s/checkpoints",
+                    g_scratch);
+
+    aoc_hndl *h = aoc_create_instance(
+        0, 0, 1, ckpt_path, 0, -1, false, true, (aoc_connection_t) {0}, NULL,
+        eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 0,
+        eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
+    CHECK_C(h != NULL);
+    if (!h) {
+        return;
+    }
+
+    CHECK_EQUAL_C_INT(0, aoc_get_watchdog_interval(h));
+    CHECK_EQUAL_C_INT(AOC_WATCHDOG_RETRIES_DEFAULT,
+                      aoc_get_watchdog_retries(h));
+
+    aoc_destroy_instance(&h);
+}
+
 TEST_C(instance, clients_clamp)
 {
     char ckpt_path[512];

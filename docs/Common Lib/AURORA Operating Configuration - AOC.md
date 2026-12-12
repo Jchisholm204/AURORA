@@ -12,7 +12,7 @@ The AURORA Operating Configuration structure defines all high-level client-serve
 - **Group ID**: A Unique ID that can be used to separate multiple jobs using the same server, defaults to 0
 - **Group Size**: The number of ranks within the group. Must be minimum of `1`.
 - **Persistent Checkpoint Path**: The path to store persistent checkpoints and metadata in.
-- ~~**Error Correction**: True/False, embeds EC data into checkpoint files.~~
+- **Checkpoint Checksum**: True/False, embeds checksum data into checkpoint metadata files. *(Planned — not yet implemented in code.)*
 - ~~**Persistent Skip**: Set to `0` to save all checkpoints to persistent storage. Higher numbers indicate the number of checkpoints to skip after each persistent flush. Can increase speed and reduce network load at the cost of resiliency. `-1` disables flushes to the PFS, relying entirely on checkpoint-after-failure.~~
 - **Watchdog**: Server liveliness checks for clients. Can be omitted for default values.
   - **Interval**: The interval (in seconds) between watchdog checks
@@ -36,7 +36,7 @@ Most of the configuration options can be specified using the following TOML file
 # Persistent checkpointing and fault tolerance
 [checkpointing]
 persistent_path = "/tmp/checkpoints" # Path for persistent checkpoints and metadata
-error_correction = false                        # Embed error-correction (EC) data in checkpoint files
+checksum = false                        # Embed checksum data in checkpoint files (planned key; loader ignores it for now)
 persistent_skip = 0                             # 0 = save all; >0 = skip N flushes after each persistent flush; -1 = disable runtime PFS flushes
 
 # AURORA Remote Engine connection (omit or leave empty to auto-discover back ends)
@@ -93,7 +93,7 @@ log_directory = "/tmp"
 	- (only free returned memory using [#Deconstruction](#Deconstruction))
 
 ```c
-aoc_hndl * const aoc_create_instance(char *toml_path, uint64_t rank, uint64_t group_id, uint64_t group_size);
+aoc_hndl * const aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id, uint64_t group_size);
 ```
 ### Initialization in Code
 - Configuration-in-code option for initializing an AOC object
@@ -101,9 +101,10 @@ aoc_hndl * const aoc_create_instance(char *toml_path, uint64_t rank, uint64_t gr
 	- The Client's MPI Rank (0 if not using multiple ranks)
 	- The Client's Group ID (typically SLURM Job ID, any number works)
 	- The Client's Group Size (typically MPI job size or 1)
-	- Watchdog interval (in seconds)
+	- Watchdog interval (in seconds) (0 disables)
 	- Watchdog retries
 	- Checkpoint Persistent Path
+	- Checkpoint Checksum (embeds checksums into checkpoint metadata) *(planned — not yet implemented)*
 - Optional
 	- Use Auto Launch to launch the ARE? (Boolean)
 	- Use Auto Discovery to connect to the ARE? (Boolean)
@@ -126,7 +127,7 @@ aoc_hndl *const aoc_create_instance(
 	 int watchdog_interval, int watchdog_retries
 	 bool auto_are_launch, bool auto_are_discover,
 	 aoc_connection_t opt_remote_engine_connection,
-	 char *log_file_path, 
+	 char *log_file_path, bool use_checkpoint_ec, // use_checkpoint_ec: planned, not yet implemented
 	 eAOC_log_level print, eAOC_log_level file,
 	 aoc_connection_t *log_clients, size_t n_log_clients,
 	 eAOC_ckptstrat default_checkpoint_strategy,
