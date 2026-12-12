@@ -4,12 +4,15 @@
  * @brief AURORA User Library - Initialization
  * @version 0.3
  * @date Created: 2026-04-02
- * @modified Last Modified: 2026-08-10
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
 
 #define AUL_INTERNAL
+// aoc_create_instance takes a contiguous client array and no public API
+// allocates one, so the complete connection type is needed here
+#define AOC_INTERNAL
 
 #include "ads/ads.h"
 #include "aul.h"
@@ -31,7 +34,7 @@ static char *find_host_name_ip(char *hostname) {
     struct hostent *he;
 
     he = gethostbyname(hostname);
-    if (he) {
+    if (he && he->h_addr_list && he->h_addr_list[0]) {
         struct in_addr in_addr;
         (void) memcpy(&in_addr, he->h_addr_list[0], sizeof(struct in_addr));
         return inet_ntoa(in_addr);
@@ -70,8 +73,48 @@ int AUL_Init(const aul_configuration_t *pCFG) {
     log_trace("\tOpt GID: %d", pCFG->opt_group_id);
     log_trace("\tOpt GSize: %d", pCFG->opt_group_size);
 
-    _aul_ctx.pConfig =
-        aoc_alloc(pCFG->persistent_path, pCFG->opt_n_AEL_configs);
+    // Build the external logger connection list for the AOC block
+    aoc_connection_t *log_clients = NULL;
+    size_t n_log_clients = 0;
+    if (pCFG->opt_AEL_configs && pCFG->opt_n_AEL_configs > 0) {
+        log_clients =
+            calloc(pCFG->opt_n_AEL_configs, sizeof(aoc_connection_t));
+        if (!log_clients) {
+            // ERROR: Bad Alloc??
+            log_error("Bad Alloc??");
+            if (_aul_ctx.log_file) {
+                fclose(_aul_ctx.log_file);
+                _aul_ctx.log_file = NULL;
+            }
+            return -2;
+        }
+        for (size_t i = 0; i < pCFG->opt_n_AEL_configs; i++) {
+            struct aul_external_logger_client_configuration *client =
+                &pCFG->opt_AEL_configs[i];
+            const aoc_connection_t *conn =
+                aoc_connection_create_ip(client->ip, client->port);
+            if (!conn) {
+                // Mirrors the TOML loader: a bad entry is skipped, not fatal
+                log_warn("external_logger[%zu]: invalid or unresolvable", i);
+                continue;
+            }
+            log_clients[n_log_clients++] = *conn;
+            aoc_connection_destroy(&conn);
+        }
+    }
+
+    _aul_ctx.pConfig = aoc_create_instance(
+        pCFG->rank, pCFG->opt_group_id,
+        // opt_group_size < 1 (default -1): a single-rank group, the AOC minimum
+        pCFG->opt_group_size > 0 ? (uint64_t) pCFG->opt_group_size : 1,
+        pCFG->persistent_path, 0, 0, false,
+        pCFG->connection_mode == eAULCModeAuto, NULL,
+        // NULL: AOC's field is a log directory; opt_log_file is a file path
+        NULL, eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET,
+        log_clients, n_log_clients,
+        eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
+    // The AOC block holds its own copy of the client list
+    free(log_clients);
     if (!_aul_ctx.pConfig) {
         log_error("Configuration Failed");
         if (_aul_ctx.log_file) {
@@ -81,31 +124,24 @@ int AUL_Init(const aul_configuration_t *pCFG) {
         return -2;
     }
 
-    _aul_ctx.pConfig->rank = pCFG->rank;
-    _aul_ctx.pConfig->group.id = pCFG->opt_group_id;
-    _aul_ctx.pConfig->group.size = pCFG->opt_group_size;
-    _aul_ctx.pConfig->chkpt_opts.use_error_correction =
-        pCFG->use_error_correction;
-
-    _aul_ctx.pAEL = ael_create_instance(eAEL_ORIGIN_MPI, _aul_ctx.pConfig->rank,
-                                        _aul_ctx.pConfig->group.id,
-                                        _aul_ctx.pConfig->group.size, 0,
-                                        _aul_ctx.pConfig->log_opts.n_clients);
+    _aul_ctx.pAEL = ael_create_instance(eAEL_ORIGIN_MPI,
+                                        aoc_get_rank(_aul_ctx.pConfig),
+                                        aoc_get_group_id(_aul_ctx.pConfig),
+                                        aoc_get_group_size(_aul_ctx.pConfig), 0,
+                                        aoc_get_logging_clients_size(
+                                            _aul_ctx.pConfig));
 
     if (!_aul_ctx.pAEL) {
         log_warn("External Logging Disabled");
     }
 
-    // Copy External Logger clients if any
+    // Register External Logger recipients if any
     if (pCFG->opt_AEL_configs && pCFG->opt_n_AEL_configs > 0) {
         for (size_t i = 0; i < pCFG->opt_n_AEL_configs && i < AOC_MAX_CLIENTS;
              i++) {
             struct aul_external_logger_client_configuration *client =
                 &pCFG->opt_AEL_configs[i];
 
-            snprintf(_aul_ctx.pConfig->log_opts.cli_list[i].ip, AOC_IP_LEN,
-                     "%s", client->ip);
-            _aul_ctx.pConfig->log_opts.cli_list[i].port = client->port;
             eAEL_error ael_status =
                 ael_add_recipient(_aul_ctx.pAEL, client->ip, client->port);
             if (ael_status != eAEL_OK) {
@@ -115,15 +151,16 @@ int AUL_Init(const aul_configuration_t *pCFG) {
     }
 
     _aul_ctx.pAFV =
-        afv_create_instance(_aul_ctx.pConfig->rank, _aul_ctx.pConfig->group.id,
-                            _aul_ctx.pConfig->group.size,
-                            _aul_ctx.pConfig->chkpt_opts.persistent_path,
-                            _aul_ctx.pConfig->chkpt_opts.use_error_correction);
+        afv_create_instance(aoc_get_rank(_aul_ctx.pConfig),
+                            aoc_get_group_id(_aul_ctx.pConfig),
+                            aoc_get_group_size(_aul_ctx.pConfig),
+                            aoc_get_persistent_path(_aul_ctx.pConfig),
+                            pCFG->use_error_correction);
 
     if (!_aul_ctx.pAFV) {
         log_fatal("Configuration Failed");
         ael_destroy_instance(&_aul_ctx.pAEL);
-        aoc_free(&_aul_ctx.pConfig);
+        aoc_destroy_instance(&_aul_ctx.pConfig);
         if (_aul_ctx.log_file) {
             fclose(_aul_ctx.log_file);
             _aul_ctx.log_file = NULL;
@@ -142,7 +179,7 @@ int AUL_Init(const aul_configuration_t *pCFG) {
 
     // Pack Configuration Data
     ads_data_tx.config.data = _aul_ctx.pConfig;
-    ads_data_tx.config.size = aoc_size(_aul_ctx.pConfig);
+    ads_data_tx.config.size = aoc_instance_size(_aul_ctx.pConfig);
     if (!ads_data_tx.config.data) {
         log_fatal("Bad Alloc??");
         AUL_Finalize();
@@ -258,7 +295,7 @@ int AUL_Finalize(void) {
 
     // All handlers placed here must be able to handle a hardfault
 
-    aoc_free(&_aul_ctx.pConfig);
+    aoc_destroy_instance(&_aul_ctx.pConfig);
     arm_destroy_instance(&_aul_ctx.pARM);
     acn_destroy_instance(&_aul_ctx.pACN);
     aci_destroy_instance(&_aul_ctx.pACI);
