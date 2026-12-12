@@ -1,334 +1,342 @@
+
 # AEL
-The AURORA External Logger is a UDP event channel used to report client
-lifecycle, checkpoint/restore, and region changes to another process or host.
-- Fire-and-forget: each event is one fixed-size datagram. No ACK, retry, or ordering.
-- Not a replacement for `log.c`. It does not redirect local log output; it carries structured events.
-- Independent of UCX/RDMA, ACI, ADS, and ACN. Only POSIX UDP sockets are required.
-- One handle can both send and receive; the two roles are configured per handle.
-
-## Events
-| Group | Event codes | Payload meaning |
-|---|---|---|
-| Client | `eAEL_EVENT_CLI_CONNECT` | `version` = group ID, `size` = group size |
-| Client | `eAEL_EVENT_CLI_FAILURE` | `version` = exit code, `size` = group size, `name` = reason |
-| Client | `eAEL_EVENT_CLI_DISCONNECT` | unused (zeroed) |
-| Checkpoint | `eAEL_EVENT_CHECKPOINT_START/END`, `eAEL_EVENT_RESTORE_START/END` | `id_version` = version, `size` = region count, `name` = checkpoint name |
-| Region | `eAEL_EVENT_REGION_ADD`, `eAEL_EVENT_REGION_REMOVE` | `id_version` = region ID, `size` = bytes, `name` = region name |
-
-Every packet also carries the sender's rank, group ID, a `CLOCK_REALTIME`
-timestamp in nanoseconds, and an optional event message.
-Strings are fixed size and truncated, never rejected:
-- `AEL_NAME_LEN` = 16 (15 characters + NUL)
-- `AEL_EVENT_MSG_LEN` = 64 (63 characters + NUL)
+The AURORA External Logger broadcasts "events" over UDP to any number of receivers.
+- Connection-less, state-less UDP-based logging. 
+- Broadcasts CLI connection events, failure events, checkpoint/restart start/end events, and region add/remove events
+- Event messages are tagged with the event "origin" (sending process) to differentiate multiple loggers transmitting to a single receiver
+- Events are fixed size datagrams without ACK, retry, or ordering guarantees
+- Call structure between [[AURORA User Library]]/[[AURORA Remote Engine]] is mostly identical, both act as transmitters
+- Depends on:
+	- [[Research/Checkpoint Restart/AURORA V0.2.0/Common Lib/AURORA Operating Configuration - AOC|AURORA Operating Configuration - AOC]] `aoc_connection_t`
 
 ## Initialization
-### Instance Creation
-Allocates the handle, opens a UDP socket, sets `SO_REUSEADDR` (best effort), and
-binds to `INADDR_ANY:local_port`.
+- Creates an AEL instance, should be one per [[AURORA User Library]]
+- Must [[#Adding Recipients]] before attempting to send messages
+- Requires:
+	- Message Origin Type (program type of caller)
+	- Rank Identifier (typically MPI rank, server ID, or 0)
+	- Group Identifier
+	- Group Size (typically number of MPI ranks, or 0 to disregard)
+	- Local UDP port to use for send/recv (0 selects random port for send only implementations)
+	- Maximum number of configurable recipients (to send to)
+- Returns:
+	- An AEL instance, destroy with [[#Deconstruction]]
 
 ```c
 ael_hndl *ael_create_instance(eAEL_origin origin, uint64_t rank,
-                              uint64_t group_id, uint64_t group_size,
-                              uint16_t local_port, size_t max_recipients);
+                        uint64_t group_id, uint64_t group_size,
+                        uint16_t local_port,
+                        size_t max_recipients);
 ```
 
-- `origin` Subsystem identifier for packets sent by this handle: one of
-  `eAEL_ORIGIN_ARE`, `eAEL_ORIGIN_MPI`, `eAEL_ORIGIN_SMARTNIC`, or
-  `eAEL_ORIGIN_HOST`. This is trusted and identifies which component sent the message.
-- `local_port` is in host byte order.
-- `local_port = 0` requests an ephemeral port. The assigned port is not exposed
-  by the API, so this is only useful for send-only handles.
-- `max_recipients` fixes the size of the outbound peer table. Use `0` for a
-  receive-only handle.
-- `rank`, `group_id`, and `group_size` identify the process's position within
-  its group (use `0` for server-only implementations that don't send messages).
-- Returns `NULL` on allocation, socket, or bind failure.
-
-### Deconstruction
+## Deconstruction
+- Can be called at any point to destroy an AEL instance
 ```c
 void ael_destroy_instance(ael_hndl **ppHndl);
 ```
-Closes the socket, frees the peer table and handle, and sets the caller's pointer
-to `NULL`. Safe to call with a `NULL` handle. Pending datagrams are not flushed.
 
-## Sending
-### Add Recipient
+## Adding Recipients
+- Logging message recipients cannot be removed, only added during runtime
+- Duplicates are not checked, existence of server/connection to is not checked
+- Requires:
+	- AEL handle to add the recipient to
+	- IP of the recipient (from [[Research/Checkpoint Restart/AURORA V0.2.0/Common Lib/AURORA Operating Configuration - AOC#AOC Connection|AOC Connection]])
+	- UDP port used by the recipient to receive messages (from [[Research/Checkpoint Restart/AURORA V0.2.0/Common Lib/AURORA Operating Configuration - AOC#AOC Connection|AOC Connection]])
+- Returns:
+	- `eAEL_OK` or error upon hitting the recipient count limit
+
 ```c
-eAEL_error ael_add_recipient(ael_hndl *pHndl, const char *ip, uint16_t port);
+eAEL_error ael_add_recipient(ael_hndl *pHndl, const aoc_connection_t *pConnection);
 ```
-- `ip` is an IPv4 dotted-decimal string; `port` is in host byte order and must be non-zero.
-- Appends to the peer table; bounded by `max_recipients`. Duplicates are not checked.
-- Returns `eAEL_ERR_NULL`, `eAEL_ERR_IP`, or `eAEL_ERR_COUNT` on failure.
 
-### Send Event
+## AEL Events
+- Message type used externally, Packet type used internally
+- All "events" contain:
+	- Origin Details
+		- Rank
+		- Group ID
+		- Origin Type
+		- Origin IP
+		- Origin Port
+	- Event Details
+		- Timestamp
+		- Event Type
+		- Message String
+	- Event Payload, dependent on message type
+		- Object ID (region ID, checkpoint version, ...)
+		- Object Size (region size, checkpoint size, ...)
+		- Object name (fixed length)
+- Event Types:
+	- Client - Connect, Failure, Disconnect
+	- Checkpoint - Start, End
+	- Restore - Start, End
+	- Region - Add, Remove
+- Event Origins:
+	- [[AURORA Remote Engine]] (ARE)
+	- [[AURORA User Library]] (AUL)
+	- SmartNIC - For events originating directly from the SmartNIC
+	- Host - For events originating directly from the Host
+	- PMI - For events originating from the Power Management Interface
+	- SKED - For events originating from the Scheduler or runtime orchestrator
+	- FAIL - For events originating from a failure injection node
+### Create Event (Message) Object
+- Create's a message object (with no payload)
+- Allocates heap memory, then calls [[#Initialize Event (Message) Object]]
+- Finalize packet creation with [[#Finalize Event (Message) Object]] before sending
+- Requires:
+	- Packet Event ID
+	- Packet Origin Type
+	- Origin ID
+	- Origin Group ID
+
+```c
+ael_message_t* ael_message_create(eAEL_origin origin, uint64_t rank,  uint64_t group_id, const char *event_message);
+```
+#### Initialize Event (Message) Object
+- Fills out event message origin details
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+	- Packet Origin Type
+	- Origin ID
+	- Origin Group ID
+
+```c
+eAEL_error ael_message_init(ael_message_t* pMsg, eAEL_origin origin, uint64_t rank,  uint64_t group_id, const char *event_message);
+```
+#### Initialize Event (Message) Payload
+- Fills out event message payload details
+- Function selection is dependent on the payload type
+- All functions organize data into a generalized "pack event" function
+##### Initialize CLI Event (Message) Payload
+- Supports connection and disconnection event types
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+	- The event type: `eAEL_EVENT_CLI_CONNECT` or `eAEL_EVENT_DISCONNECT`
+	- The Group Size (must be at least 1)
+
+```c
+eAEL_error ael_message_init_cli(ael_message_t* pMsg, eAEL_event event, uint64_t group_size);
+```
+##### Initialize Failure Event (Message) Payload
+- Always sends failure type events
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+	- The failure exit code
+	- The failure reason (short string describing the failure)
+	- The number of ranks within the failing group (current group)
+
+```c
+eAEL_error ael_message_init_failure(ael_message_t* pMsg, int64_t exit_code, const char *reason, int64_t group_size);
+```
+##### Initialize Checkpoint Event (Message) Payload
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+	- The payload identifier - Checkpoint Version
+	- The payload size - Number of Regions in the checkpoint
+	- The payload name - Checkpoint Name
+
+```c
+eAEL_error ael_message_init_checkpoint(ael_message_t* pMsg, eAEL_event event, int64_t version, size_t n_regions, const char *name);
+```
+##### Initialize Region Event (Message) Payload
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+	- The payload identifier - Region ID
+	- The payload size - Region Size
+	- The payload name - Region Name
+
+```c
+eAEL_error ael_message_init_region(ael_message_t* pMsg, eAEL_event event, int64_t id, size_t size, const char *name);
+```
+#### Finalize Event (Message) Object
+- Computes and adds CRC information to the message packet
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+- Returns:
+	- CRC application and verification failure
+	- Will fail if the packet is not correctly formed
+
+```c
+eAEL_error ael_message_finalize(ael_message_t* pMsg);
+```
+
+### Unpack Event (Message)
+#### Unpack Event (Message) Header
+- Unpacks event message origin details
+- Any return parameter can be passed as NULL to avoid attempting to return it
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+- Returns:
+	- Packet Origin Type
+	- Packet Metadata Event Type
+	- Origin ID
+	- Origin Group ID
+	- `eAEL_error` unpack status
+
+```c
+eAEL_error ael_message_unpack(ael_message_t* pMsg, eAEL_origin *origin, eAEL_event *event_type, uint64_t *rank,  uint64_t *group_id);
+```
+#### Unpack Event (Message) Message
+- Unpacks the event message "message string"
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+- Returns:
+	- A read only pointer to the event string (do not free)
+	- `NULL` if the message was `NULL`
+
+```c
+const char *ael_message_unpack_string(ael_message_t* pMsg);
+```
+#### Unpack CLI Event (Message) Payload
+- Supports connection and disconnection event types
+- Any return parameter can be passed as NULL to avoid attempting to return it
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+- Returns:
+	- The event type: `eAEL_EVENT_CLI_CONNECT` or `eAEL_EVENT_DISCONNECT`
+	- The Group Size (must be at least 1)
+
+```c
+eAEL_error ael_message_unpack_cli(ael_message_t* pMsg, eAEL_event *event, uint64_t *group_size);
+```
+##### Unpack Failure Event (Message) Payload
+- Only use for failure type events
+- Any return parameter can be passed as NULL to avoid attempting to return it
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+- Returns:
+	- The failure exit code
+	- The failure reason (short string describing the failure) - do not free
+	- The number of ranks within the failing group (current group)
+
+```c
+eAEL_error ael_message_unpack_failure(ael_message_t* pMsg, int64_t *exit_code, const char **reason, int64_t *group_size);
+```
+##### Unpack Checkpoint Event (Message) Payload
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+- Returns:
+	- The payload identifier - Checkpoint Version
+	- The payload size - Number of Regions in the checkpoint
+	- The payload name - Checkpoint Name - do not free
+
+```c
+eAEL_error ael_message_unpack_checkpoint(ael_message_t* pMsg, eAEL_event *event, int64_t *version, size_t *n_regions, const char **name);
+```
+##### Unpack Region Event (Message) Payload
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+- Returns:
+	- The payload identifier - Region ID
+	- The payload size - Region Size
+	- The payload name - Region Name - do not free
+
+```c
+eAEL_error ael_message_unpack_region(ael_message_t* pMsg, eAEL_event *event, int64_t *id, size_t *size, const char **name);
+```
+## Sending Events
+- Sent events are transmitted to all configured AEL recipients
+- Arbitrary messages can be sent using [[#Initialize Event (Message) Object]] or by using the message specific send function, which operates entirely within the stack
+- Sent messages contain identifying information from the AEL (configured during [[#Initialization]])
+### Sending Arbitrary Events
+- Sends a caller built message object to all configured recipients
+- The message is finalized (CRC applied) before transmission
+- Requires:
+	- AEL handle
+	- Message object (stack or heap allocated), built with [[#Create Event (Message) Object]] and a payload initializer
+- Returns:
+	- `eAEL_OK` or error upon transmission failure
+```c
+eAEL_error ael_send_message(ael_hndl *pHndl, ael_message_t *pMsg);
+```
+### Sending Client/Connection Events
+- Supports connect and disconnect event types
+- The payload carries the group ID and group size from the [[#Initialization]]
+- Requires:
+	- AEL handle
+	- Optional message string copied into the packet
+- Returns:
+	- `eAEL_OK` or error upon transmission failure
 ```c
 eAEL_error ael_send_connect(ael_hndl *pHndl, const char *event_message);
-eAEL_error ael_send_failure(ael_hndl *pHndl, int64_t exit_code,
-                            const char *reason, const char *event_message);
+```
+```c
 eAEL_error ael_send_disconnect(ael_hndl *pHndl, const char *event_message);
-eAEL_error ael_send_checkpoint(ael_hndl *pHndl, eAEL_event id, int64_t version,
-                               uint64_t n_regions, const char *name,
-                               const char *event_message);
-eAEL_error ael_send_region(ael_hndl *pHndl, eAEL_event id, int64_t region_id,
-                           uint64_t size, const char *name,
-                           const char *event_message);
 ```
-- `ael_send_connect` stores the group ID in its payload version field and the group size in the size field.
-- `ael_send_failure` stores the exit code, group size (from handle), and optional reason in its payload.
-- `ael_send_disconnect` sends the appropriate client lifecycle event with a zeroed payload.
-- The packet is built, timestamped, CRC-finalized, and sent to every recipient.
-- `name` and `event_message` are optional; `NULL` leaves the field zeroed.
-- Returns `eAEL_OK` only if every recipient accepted all 128 bytes. Otherwise it
-  returns the first failure, but still attempts the remaining peers, so partial
-  delivery is possible. No per-peer result is reported.
-
-## The origin Parameter
-
-The `origin` field identifies which subsystem sent or received the packet:
-
-| Value | Meaning |
-|-------|---------|
-| `eAEL_ORIGIN_ARE` | AURORA Remote Engine |
-| `eAEL_ORIGIN_MPI` | MPI application |
-| `eAEL_ORIGIN_SMARTNIC` | Smart NIC |
-| `eAEL_ORIGIN_HOST` | Host-side |
-
-The origin is **trusted** - it identifies which component of the larger system sent this message. This allows receiving code to differentiate packet sources when rank and group information are identical across different components (e.g., multiple MPI ranks or region managers).
-
-The origin is set once during `ael_create_instance()` and used by all subsequent send operations. It appears in both outgoing packets and decoded incoming messages.
-
-## Receiving
+### Sending Failure Events
+- Always sends the failure event type
+- Requires:
+	- AEL handle
+	- The failure exit code
+	- The failure reason (short string describing the failure)
+	- Optional message string copied into the packet
+- Returns:
+	- `eAEL_OK` or error upon transmission failure
 ```c
-eAEL_error ael_recv_message(ael_hndl *pHndl, ael_message_t *pMsg,
-                            int timeout_ms);
+eAEL_error ael_send_failure(ael_hndl *pHndl, int64_t exit_code, const char *reason, const char *event_message);
 ```
-- Polls the socket: negative blocks, `0` polls without blocking, positive waits
-  up to that many milliseconds.
-- Validation order is datagram size, then CRC, then event range, then origin range. Rejected
-  datagrams return `eAEL_ERR_SIZE`, `eAEL_ERR_CRC`, `eAEL_ERR_EVENT`, or `eAEL_ERR_ORIGIN` and leave
-  `*pMsg` untouched.
-- On success the message is filled with the sender IP, port, rank, group ID, origin (all in host byte
-  order where applicable), event code, and timestamp. Both string fields are force-terminated.
-- `eAEL_ERR_TIMEOUT` and `eAEL_ERR_INTR` are normal loop conditions. Socket
-  errors are fatal.
-- The CRC protects integrity only: any host that can reach the port can send a
-  valid packet, so all fields are untrusted input.
-
-## Wire Format
-One 128-byte datagram, sent as a raw struct (no serialization step):
-
-| Offset | Size | Field |
-|---|---|---|
-| 0 | 8 | `rank` |
-| 8 | 8 | `group_id` |
-| 16 | 8 | `timestamp` (ns since epoch) |
-| 24 | 4 | `event` |
-| 28 | 4 | CRC-32 (or reserved while being built) |
-| 32 | 32 | `payload` (`id_version`, `size`, `name[16]`) |
-| 64 | 64 | `event_message` |
-
-- CRC-32/ISO-HDLC over every byte except the CRC field itself.
-- The layout is native-endian and has no protocol version field. Sender and
-  receiver must share endianness and struct layout; `_Static_assert` enforces the
-  layout at build time.
-- The packet struct is private to the implementation (`AEL_INTERNAL`); the
-  public surface is `ael_message_t`.
-
-## Internal Interface
-Everything below is hidden unless `AEL_INTERNAL` is defined before the first
-include of `ael/ael.h`, for example:
-
+### Sending Checkpoint Events
+- Supports checkpoint and restore start/end event types
+- Requires:
+	- AEL handle
+	- The event type: one of `eAEL_EVENT_CHECKPOINT_START`, `eAEL_EVENT_CHECKPOINT_END`, `eAEL_EVENT_RESTORE_START`, or `eAEL_EVENT_RESTORE_END`
+	- The payload identifier - Checkpoint Version
+	- The payload size - Number of Regions in the checkpoint
+	- The payload name - Checkpoint Name
+	- Optional message string copied into the packet
+- Returns:
+	- `eAEL_OK` or error upon transmission failure
 ```c
-#define AEL_INTERNAL
-#include "ael/ael.h"
+eAEL_error ael_send_checkpoint(ael_hndl *pHndl, eAEL_event id, int64_t version, uint64_t n_regions, const char *name, const char *event_message);
 ```
-
-Defining it exposes the handle body, the packet struct, and the packet helpers,
-and pulls in `<arpa/inet.h>`/`<netinet/in.h>` for `struct sockaddr_in`. It must
-never be defined by a consumer that only needs the event API.
-
-### Handle Layout
+### Sending Region Events
+- Supports region add and remove event types
+- Requires:
+	- AEL handle
+	- The event type: `eAEL_EVENT_REGION_ADD` or `eAEL_EVENT_REGION_REMOVE`
+	- The payload identifier - Region ID
+	- The payload size - Region Size
+	- The payload name - Region Name
+	- Optional message string copied into the packet
+- Returns:
+	- `eAEL_OK` or error upon transmission failure
 ```c
-struct aurora_external_logger_hndl {
-    uint64_t rank;
-    uint64_t group_id;
-	uint64_t group_size;	// number of members in the group (0 = server-only)
-
-    size_t n_send_peers;     // peer table capacity
-    size_t recipient_count;  // peers added so far
-    struct sockaddr_in *send_peers;
-
-    struct aurora_external_logger_socket {
-        int fd;
-        uint16_t port;       // requested local port, not always the bound port
-    } socket;
-};
+eAEL_error ael_send_region(ael_hndl *pHndl, eAEL_event id, int64_t region_id, uint64_t size, const char *name, const char *event_message);
 ```
-- The handle and the peer table are separate allocations; the table only exists
-  when `max_recipients > 0`.
-- The size of the client table (number of times `ael_add_recipient` can be called) is set on initialization by `max_recipients`
-- `fd` is `-1` before setup and after `ael_destroy_instance`.
-- There is no background thread and no lock. All sending and receiving happens
-  on the caller's thread.
 
-### Packet Construction
-The normal order is `_ael_packet_init`, then `_ael_packet_set_payload` when the
-event has one, then `ael_packet_finalize`, then send.
 
-#### Packet Init
+## Receiving Events
+- Nonblocking call checks for the number of messages with [[#Checking for Messages]], then "receives" them
+- Blocking behavior is `ael_wait_message` with a negative timeout followed by `ael_recv_message`
+
+### Checking for Messages
+- Non blocking check for pending datagrams
+- Requires:
+	- AEL handle
+- Returns:
+	- `eAEL_OK` unless the passed handle was null or the socket crashed
+    - `pAvailable_msgs` the number of pending messages, calculated from the size of the os's UDP recv buffer
 ```c
-void _ael_packet_init(ael_packet_t *pPacket, eAEL_event id, eAEL_origin origin,
-                      uint64_t rank, uint64_t group_id, const char *event_message);
+eAEL_error ael_recv_size(ael_hndl *pHndl, size_t *pAvailable_msgs);
 ```
-- Zeroes the whole packet, then fills rank, group ID, event, timestamp, and origin.
-- Timestamp is `CLOCK_REALTIME` in nanoseconds, or `0` if `clock_gettime` fails.
-- Copies `event_message` with `snprintf` when it is not `NULL`.
-- Does not set the payload; it stays zeroed unless set separately.
-- Asserts that the packet is non-null and `id < eAEL_N_EVENT`.
-
-#### Set Payload
+### Waiting for Messages
+- Blocks until a datagram arrives, the timeout expires, or a socket error occurs
+- Requires:
+	- AEL handle
+	- Timeout in milliseconds: negative blocks indefinitely, zero returns immediately, positive waits up to the given time
+- Returns:
+	- `eAEL_OK` when a datagram is pending, `eAEL_ERR_TIMEOUT` when the timeout expires first, or an error upon failure
 ```c
-void _ael_packet_set_payload(ael_payload_t *pPayload, int64_t id_version,
-                             uint64_t size, const char *name);
+eAEL_error ael_recv_wait(ael_hndl *pHndl, int timeout_ms);
 ```
-- Writes `id_version`, `size`, and optionally `name`.
-- A `NULL` name leaves the existing name bytes untouched, so initialize the
-  packet first.
-- Asserts that the payload pointer is non-null.
-
-#### Finalize
+### Receiving Messages
+- Receives and decodes one pending message, validating datagram size, CRC, and event code
+- `pMsg` is only written when `eAEL_OK` is returned; on any other return it is left untouched
+- Requires:
+	- AEL handle
+	- Message storage (stack or heap allocated)
+- Returns:
+	- `eAEL_OK`, `eAEL_ERR_TIMEOUT` if no datagram is pending, or an error upon failure
 ```c
-void _ael_packet_finalize(ael_packet_t *pPacket);
+eAEL_error ael_recv_message(ael_hndl *pHndl, ael_message_t *pMsg);
 ```
-Computes and stores the CRC in the packet. Asserts a non-null pointer. Called by internal send logic.
-
-#### Calculate CRC
-```c
-uint32_t _ael_packet_crc(const ael_packet_t *pPacket);
-```
-Reflected CRC-32/ISO-HDLC (polynomial `0xEDB88320`, init/final `0xFFFFFFFF`).
-It covers `[0, offsetof(crc))` and `[offsetof(payload), sizeof(ael_packet_t))`,
-so the CRC field itself is skipped. Asserts a non-null packet.
-
-### Send Path
-```c
-static eAEL_error _ael_send(ael_hndl *pHndl, ael_packet_t *pPacket);
-```
-Private to `ael_send.c`; the public send helpers call it after building the
-packet.
-- Asserts that both pointers are non-null.
-- Fails with `eAEL_ERR_SOCKET | eAEL_ERR_FATAL` when the socket is closed.
-- Fails with `eAEL_ERR_SEND | eAEL_ERR_FATAL` when no recipients are configured.
-- Finalizes the CRC once, then calls `sendto` for each peer.
-- Keeps going after a failed peer and reports the first failure, so the result
-  describes the batch, not individual peers.
-
-### Receive Path
-```c
-static void _ael_decode(const ael_packet_t *pPacket,
-                        const struct sockaddr_in *pFrom, ael_message_t *pMsg);
-```
-Private to `ael_recv.c`; only called after size, CRC, and event validation have
-passed.
-- Asserts all three pointers are non-null.
-- Zeroes the output message, then copies rank, group, timestamp, event, payload,
-  and event message.
-- Converts the source address to host byte order in `from_ip` and `from_port`.
-- Force-terminates `payload.name` and `event_message`, because the sender may not
-  have done so.
-
-### Layout Invariants
-`ael_packet.h` asserts the wire contract at compile time:
-- `sizeof(eAEL_event) == 2`
-- `sizeof(eAEL_origin) == 2`
-- `sizeof(ael_payload_t) == 32`
-- CRC at offset 28, payload at 32, event message at 64
-- `sizeof(ael_packet_t) == 128`
-
-Changing any of these breaks compatibility with every other AEL peer, even
-though there is no version field to detect it.
-
-## Errors
-`eAEL_error` is a bit mask. Test with `&`, and compare success with `== eAEL_OK`.
-
-| Codes | Meaning |
-|---|---|
-| `eAEL_ERR_INTR`, `_TIMEOUT`, `_SIZE`, `_CRC`, `_EVENT`, `_SEND`, `_ORIGIN` | Transient. Retry or discard the datagram and continue. |
-| `eAEL_ERR_NULL`, `_COUNT`, `_IP` | Caller error. The handle remains valid. |
-| `eAEL_ERR_SOCKET`, `_RECV` | Handle error. The socket is unusable. |
-| `eAEL_ERR_FATAL` | Bit set when repeating the same call cannot succeed. |
-
-## Usage
-```c
-/* Listener: eAEL_ORIGIN_HOST, port 8334, no outbound peers */
-ael_hndl *rx = ael_create_instance(eAEL_ORIGIN_HOST, 0, 0, 1, 8334, 0);
-ael_message_t msg;
-for (;;) {
-    eAEL_error st = ael_recv_message(rx, &msg, -1);
-    if (st == eAEL_OK) {
-        /* consume msg */
-    } else if (st & eAEL_ERR_FATAL) {
-        break;
-    }
-}
-
-/* Sender: host-side component, ephemeral local port, one recipient */
-ael_hndl *tx = ael_create_instance(eAEL_ORIGIN_HOST, rank, group_id, 1, 0, 1);
-ael_add_recipient(tx, "10.0.0.42", 8334);
-ael_send_checkpoint(tx, eAEL_EVENT_CHECKPOINT_START, version, n_regions,
-                    "heatdis", NULL);
-```
-
-Reference programs live under `tests/ael/`: `test_ael_server` (listener on port
-8334), `test_ael_client`, `multi_client`, and `test_ael_recv_bad` (malformed and
-hostile datagram rejection).
-
-## Aggregate Listener
-`utilities/ael_listener` builds `ael_listener`, a receive-only test logger
-(enabled by the `BUILD_UTILITIES` CMake option, on by default).
-
-```
-ael_listener [PORT [LEVEL [CSV_LOCATION]]]
-```
-- `PORT` UDP port to receive on (1..65535), default `8334`.
-- `LEVEL` stdout level, default `group-all`. Does not affect the CSV.
-- `CSV_LOCATION` optional, default none; every valid message is appended as one row. The
-  header is written only when the file is new or empty.
-
-| Level | stdout |
-|---|---|
-| `none` | Listener start/stop and discarded datagrams only |
-| `group-light` | Group connect and disconnect |
-| `group-all` | Every group event |
-| `light` | `group-all`, plus per-rank connect, failure, and disconnect |
-| `all` | `group-all`, plus every per-rank event |
-
-A group is `(origin, group_id)`; its size comes from the `size` field of
-connect/failure payloads. A group event is one event code plus, for
-checkpoint/restore/region events, the `id_version` (checkpoint version or
-region ID). Each group event is logged twice: when the first rank reports it
-(`first (1/N)`) and when the N-th distinct rank does (`complete (N/N)`).
-Duplicate datagrams from a rank are not counted. A connect or failure with
-`size` 0 is a sender fault: it is logged as a warning and does not set the
-size. Until a valid size is received (e.g. the listener started after the
-connects, or they were lost), a group event can log `first` but never
-`complete`.
-
-CSV columns: `origin,event_id,gid,rank,timestamp,id_version,size,name,from_ip,from_port,event_message`.
-`timestamp` is ISO 8601 UTC with milliseconds; `name` and `event_message` are
-quoted per RFC 4180 when they contain commas, quotes, or line breaks.
-
-## Origin Error Handling
-
-When a packet's origin field contains an invalid value (>= `eAEL_N_ORIGIN`), the receive
-path returns `eAEL_ERR_ORIGIN`. This is treated as a transient error - retry or discard.
-This differs from event code validation, which also rejects invalid events. Both are
-logged at warning level before returning the error.
-
-## Limits
-- UDP semantics: packets may be lost, duplicated, or reordered. There is no
-  delivery guarantee.
-- No authentication or encryption. Any sender with a valid CRC is accepted.
-- No cross-endian support and no protocol version negotiation.
-- No internal locking. Use one handle per thread, or serialize access externally.
-- Fixed-size fields; long names and messages are silently truncated.
