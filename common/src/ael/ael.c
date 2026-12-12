@@ -3,10 +3,11 @@
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author DeepSeek-V4.1-Flash OpenCode Free
  * @author qwen 3.5 9b
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief AURORA External Logger endpoint implementation.
  * @version 0.1
  * @date Created: 2026-10-26
- * @modified Last Modified: 2026-10-27
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -35,7 +36,7 @@ ael_hndl *ael_create_instance(eAEL_origin origin, uint64_t rank,
         return NULL;
     }
 
-    assert(origin <= eAEL_N_ORIGIN);
+    assert(origin < eAEL_N_ORIGIN);
 
     pHndl->rank = rank;
     pHndl->group_id = group_id;
@@ -87,13 +88,22 @@ ael_hndl *ael_create_instance(eAEL_origin origin, uint64_t rank,
     return pHndl;
 }
 
-eAEL_error ael_add_recipient(ael_hndl *pHndl, const char *ip, uint16_t port) {
-    if (!pHndl || !ip) {
+eAEL_error ael_add_recipient(ael_hndl *pHndl,
+                             const aoc_connection_t *pConnection) {
+    if (!pHndl || !pConnection) {
         log_error("NULL Parameter");
         return eAEL_ERR_NULL | eAEL_ERR_FATAL;
     }
+
+    uint16_t port = aoc_connection_get_port(pConnection);
     if (port == 0) {
         log_error("Invalid AEL peer port");
+        return eAEL_ERR_IP | eAEL_ERR_FATAL;
+    }
+
+    const char *ip = aoc_connection_get_ip(pConnection);
+    if (!ip) {
+        log_error("Invalid AEL peer IP");
         return eAEL_ERR_IP | eAEL_ERR_FATAL;
     }
 

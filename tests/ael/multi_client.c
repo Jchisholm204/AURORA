@@ -2,6 +2,7 @@
  * @file multi_client.c
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author DeepSeek-V4.1-Flash OpenCode Free
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief Multi-threaded AEL UDP client for testing concurrent connections.
  *
  * Each thread creates an AEL instance and sends events to a single server
@@ -24,7 +25,7 @@
  *
  * @version 0.1
  * @date Created: 2026-10-26
- * @modified Last Modified: 2026-10-28
+ * @modified Last Modified: 2026-12-11
  *
  * @copyright Copyright (c) 2026
  */
@@ -141,7 +142,15 @@ static void *client_thread_entry(void *arg) {
         return NULL;
     }
     // Add the server as a single recipient peer
-    eAEL_error status = ael_add_recipient(pHndl, tp->server_ip, tp->server_port);
+    const aoc_connection_t *pConn =
+        aoc_connection_create_ip((char *) tp->server_ip, tp->server_port);
+    if (!pConn) {
+        log_error("Failed to create recipient connection for rank %ld", params->rank);
+        ael_destroy_instance(&pHndl);
+        return NULL;
+    }
+    eAEL_error status = ael_add_recipient(pHndl, pConn);
+    aoc_connection_destroy(&pConn);
     if (status != eAEL_OK) {
         log_error("Failed to add recipient for rank %ld: eAEL_error=%d", params->rank, (int) status);
         ael_destroy_instance(&pHndl);

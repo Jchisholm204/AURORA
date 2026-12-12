@@ -2,10 +2,11 @@
  * @file listener_names.h
  * @author Connor Leung (https://github.com/connor-leung)
  * @author Claude Opus 5.5 (claude-opus-5-5) Claude Code
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief Printable names for AEL event and origin codes
  * @version 0.1
  * @date Created: 2026-11-06
- * @modified Last Modified: 2026-11-06
+ * @modified Last Modified: 2026-12-11
  *
  * @copyright Copyright (c) 2026
  */
@@ -58,12 +59,18 @@ static inline const char *listener_origin_name(eAEL_origin origin) {
     switch (origin) {
     case eAEL_ORIGIN_ARE:
         return "ARE";
-    case eAEL_ORIGIN_MPI:
-        return "MPI";
+    case eAEL_ORIGIN_AUL:
+        return "AUL";
     case eAEL_ORIGIN_SMARTNIC:
         return "SmartNIC";
     case eAEL_ORIGIN_HOST:
         return "Host";
+    case eAEL_ORIGIN_PMI:
+        return "PMI";
+    case eAEL_ORIGIN_SKED:
+        return "SKED";
+    case eAEL_ORIGIN_FAIL:
+        return "FAIL";
     default:
         return "unknown";
     }

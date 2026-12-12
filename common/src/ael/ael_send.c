@@ -2,10 +2,11 @@
  * @file ael_send.c
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author DeepSeek-V4.1-Flash OpenCode Free
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief AURORA External Logger packet send path.
  * @version 0.1
  * @date Created: 2026-10-27
- * @modified Last Modified: 2026-10-28
+ * @modified Last Modified: 2026-12-11
  *
  * @copyright Copyright (c) 2026
  */
@@ -60,19 +61,44 @@ static eAEL_error _ael_send(ael_hndl *pHndl, ael_packet_t *pPacket) {
     return status;
 }
 
+eAEL_error ael_send_message(ael_hndl *pHndl, ael_message_t *pMsg) {
+    if (!pHndl || !pMsg) {
+        log_error("NULL Parameter");
+        return eAEL_ERR_NULL | eAEL_ERR_FATAL;
+    }
+
+    eAEL_error status = ael_message_finalize(pMsg);
+    if (status != eAEL_OK) {
+        return status;
+    }
+
+    /* The wire region is the first 128 bytes of the message; the internal
+     * packet layout is identical, so copy it out for transmission. */
+    ael_packet_t packet;
+    memcpy(&packet, pMsg, sizeof(ael_packet_t));
+
+    return _ael_send(pHndl, &packet);
+}
+
 eAEL_error ael_send_connect(ael_hndl *pHndl, const char *event_message) {
     if (!pHndl) {
         log_error("NULL Parameter");
         return eAEL_ERR_NULL | eAEL_ERR_FATAL;
     }
 
-    ael_packet_t packet;
-    _ael_packet_init(&packet, eAEL_EVENT_CLI_CONNECT, pHndl->origin,
-                     pHndl->rank, pHndl->group_id, event_message);
-    _ael_packet_set_payload(&packet.payload, pHndl->group_id, pHndl->group_size,
-                            NULL);
+    ael_message_t msg;
+    eAEL_error status = ael_message_init(&msg, pHndl->origin, pHndl->rank,
+                                         pHndl->group_id, event_message);
+    if (status != eAEL_OK) {
+        return status;
+    }
+    status =
+        ael_message_init_cli(&msg, eAEL_EVENT_CLI_CONNECT, pHndl->group_size);
+    if (status != eAEL_OK) {
+        return status;
+    }
 
-    return _ael_send(pHndl, &packet);
+    return ael_send_message(pHndl, &msg);
 }
 
 eAEL_error ael_send_failure(ael_hndl *pHndl, int64_t exit_code,
@@ -82,14 +108,19 @@ eAEL_error ael_send_failure(ael_hndl *pHndl, int64_t exit_code,
         return eAEL_ERR_NULL | eAEL_ERR_FATAL;
     }
 
-    ael_packet_t packet;
-    _ael_packet_init(&packet, eAEL_EVENT_CLI_FAILURE, pHndl->origin,
-                     pHndl->rank, pHndl->group_id, event_message);
+    ael_message_t msg;
+    eAEL_error status = ael_message_init(&msg, pHndl->origin, pHndl->rank,
+                                         pHndl->group_id, event_message);
+    if (status != eAEL_OK) {
+        return status;
+    }
+    status = ael_message_init_failure(&msg, exit_code, reason,
+                                      (int64_t) pHndl->group_size);
+    if (status != eAEL_OK) {
+        return status;
+    }
 
-    _ael_packet_set_payload(&packet.payload, exit_code, pHndl->group_size,
-                            reason);
-
-    return _ael_send(pHndl, &packet);
+    return ael_send_message(pHndl, &msg);
 }
 
 eAEL_error ael_send_disconnect(ael_hndl *pHndl, const char *event_message) {
@@ -98,10 +129,19 @@ eAEL_error ael_send_disconnect(ael_hndl *pHndl, const char *event_message) {
         return eAEL_ERR_NULL | eAEL_ERR_FATAL;
     }
 
-    ael_packet_t packet;
-    _ael_packet_init(&packet, eAEL_EVENT_CLI_DISCONNECT, pHndl->origin,
-                     pHndl->rank, pHndl->group_id, event_message);
-    return _ael_send(pHndl, &packet);
+    ael_message_t msg;
+    eAEL_error status = ael_message_init(&msg, pHndl->origin, pHndl->rank,
+                                         pHndl->group_id, event_message);
+    if (status != eAEL_OK) {
+        return status;
+    }
+    status = ael_message_init_cli(&msg, eAEL_EVENT_CLI_DISCONNECT,
+                                  pHndl->group_size);
+    if (status != eAEL_OK) {
+        return status;
+    }
+
+    return ael_send_message(pHndl, &msg);
 }
 
 eAEL_error ael_send_checkpoint(ael_hndl *pHndl, eAEL_event id, int64_t version,
@@ -111,18 +151,20 @@ eAEL_error ael_send_checkpoint(ael_hndl *pHndl, eAEL_event id, int64_t version,
         log_error("NULL Parameter");
         return eAEL_ERR_NULL | eAEL_ERR_FATAL;
     }
-    if (id != eAEL_EVENT_CHECKPOINT_START && id != eAEL_EVENT_CHECKPOINT_END &&
-        id != eAEL_EVENT_RESTORE_START && id != eAEL_EVENT_RESTORE_END) {
-        log_error("AEL send: invalid checkpoint event %d", (int) id);
-        return eAEL_ERR_EVENT | eAEL_ERR_FATAL;
+
+    ael_message_t msg;
+    eAEL_error status = ael_message_init(&msg, pHndl->origin, pHndl->rank,
+                                         pHndl->group_id, event_message);
+    if (status != eAEL_OK) {
+        return status;
+    }
+    status = ael_message_init_checkpoint(&msg, id, version,
+                                         (size_t) n_regions, name);
+    if (status != eAEL_OK) {
+        return status;
     }
 
-    ael_packet_t packet;
-    _ael_packet_init(&packet, id, pHndl->origin, pHndl->rank, pHndl->group_id,
-                     event_message);
-    _ael_packet_set_payload(&packet.payload, version, n_regions, name);
-
-    return _ael_send(pHndl, &packet);
+    return ael_send_message(pHndl, &msg);
 }
 
 eAEL_error ael_send_region(ael_hndl *pHndl, eAEL_event id, int64_t region_id,
@@ -132,15 +174,18 @@ eAEL_error ael_send_region(ael_hndl *pHndl, eAEL_event id, int64_t region_id,
         log_error("NULL Parameter");
         return eAEL_ERR_NULL | eAEL_ERR_FATAL;
     }
-    if (id != eAEL_EVENT_REGION_ADD && id != eAEL_EVENT_REGION_REMOVE) {
-        log_error("AEL send: invalid region event %d", (int) id);
-        return eAEL_ERR_EVENT | eAEL_ERR_FATAL;
+
+    ael_message_t msg;
+    eAEL_error status = ael_message_init(&msg, pHndl->origin, pHndl->rank,
+                                         pHndl->group_id, event_message);
+    if (status != eAEL_OK) {
+        return status;
+    }
+    status =
+        ael_message_init_region(&msg, id, region_id, (size_t) size, name);
+    if (status != eAEL_OK) {
+        return status;
     }
 
-    ael_packet_t packet;
-    _ael_packet_init(&packet, id, pHndl->origin, pHndl->rank, pHndl->group_id,
-                     event_message);
-    _ael_packet_set_payload(&packet.payload, region_id, size, name);
-
-    return _ael_send(pHndl, &packet);
+    return ael_send_message(pHndl, &msg);
 }
