@@ -5,7 +5,7 @@
  * @brief AOC connection object: an IPv4/hostname/port endpoint pair
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -13,12 +13,17 @@
 #ifndef _AOC_CONNECTION_H_
 #define _AOC_CONNECTION_H_
 
+#include <limits.h>
 #include <stdint.h>
 
 // String size of an IPv4 address (including null terminator)
 #define AOC_IP_LEN (sizeof("xxx.xxx.xxx.xxx"))
 // String size of a hostname (including null terminator)
-#define AOC_HOSTNAME_LEN 256
+#ifdef HOST_NAME_MAX
+#define AOC_HOSTNAME_LEN (HOST_NAME_MAX + 1)
+#else
+#define AOC_HOSTNAME_LEN 65
+#endif
 
 /**
  * @brief A network endpoint: an IPv4 address (required), an optional
@@ -28,11 +33,16 @@
  * one of the create functions below; the returned pointer is the memory block
  * head. An IPv4 address must be known at creation.
  */
-typedef struct aoc_connection {
+struct aoc_connection
+#ifdef AOC_INTERNAL
+{
     char ip[AOC_IP_LEN];
     char hostname[AOC_HOSTNAME_LEN];
     uint16_t port;
-} aoc_connection_t;
+}
+#endif
+;
+typedef struct aoc_connection aoc_connection_t;
 
 /**
  * @brief Create a connection from a hostname, resolving its IPv4 address via
@@ -42,8 +52,8 @@ typedef struct aoc_connection {
  * @param port Port for the connection
  * @return Configured connection, or NULL on IPv4 lookup or malloc failure
  */
-extern const aoc_connection_t *aoc_connection_create_hostname(char *hostname,
-                                                              uint16_t port);
+extern const aoc_connection_t *aoc_connection_create_hostname(
+    const char *hostname, uint16_t port);
 
 /**
  * @brief Create a connection from an IPv4 address. A best-effort reverse
@@ -54,7 +64,7 @@ extern const aoc_connection_t *aoc_connection_create_hostname(char *hostname,
  * @param port Port for the connection
  * @return Configured connection, or NULL on malloc failure
  */
-extern const aoc_connection_t *aoc_connection_create_ip(char *ip,
+extern const aoc_connection_t *aoc_connection_create_ip(const char *ip,
                                                         uint16_t port);
 
 /**

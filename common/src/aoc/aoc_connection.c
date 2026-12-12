@@ -6,7 +6,7 @@
  *        destruction, and data retrieval
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -24,7 +24,7 @@
 #include <string.h>
 #include <sys/socket.h>
 
-const aoc_connection_t *aoc_connection_create_hostname(char *hostname,
+const aoc_connection_t *aoc_connection_create_hostname(const char *hostname,
                                                        uint16_t port) {
     if (!hostname || hostname[0] == '\0') {
         log_error("NULL Parameter");
@@ -72,7 +72,8 @@ const aoc_connection_t *aoc_connection_create_hostname(char *hostname,
     return pConnection;
 }
 
-const aoc_connection_t *aoc_connection_create_ip(char *ip, uint16_t port) {
+const aoc_connection_t *aoc_connection_create_ip(const char *ip,
+                                                 uint16_t port) {
     if (!ip || ip[0] == '\0') {
         log_error("NULL Parameter");
         return NULL;

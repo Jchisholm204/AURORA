@@ -105,8 +105,8 @@ static const struct _aoc_typed_key {
     {"logging.log_directory", TOML_STRING},
 };
 
-aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
-                            uint64_t group_size) {
+aoc_hndl *aoc_load_instance(const char *toml_path, uint64_t rank,
+                            uint64_t group_id, uint64_t group_size) {
     if (!toml_path) {
         log_error("NULL Parameter");
         return NULL;
@@ -161,7 +161,7 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
         watchdog_retries = (int) datum.u.int64;
     }
 
-    aoc_connection_t are = {0};
+    const aoc_connection_t *are = NULL;
     uint16_t are_port = 0;
     datum = toml_seek(res.toptab, "remote_engine.port");
     if (datum.type == TOML_INT64) {
@@ -169,9 +169,8 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
     }
     datum = toml_seek(res.toptab, "remote_engine.ip");
     if (datum.type == TOML_STRING && datum.u.s) {
-        const aoc_connection_t *conn =
-            aoc_connection_create_ip((char *) datum.u.s, are_port);
-        if (!_aoc_copy_connection(conn, &are)) {
+        are = aoc_connection_create_ip(datum.u.s, are_port);
+        if (!are) {
             if (auto_discover) {
                 log_warn("TOML: Remote Engine IP connection failed, "
                          "falling back to auto discovery");
@@ -182,13 +181,11 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
                 return NULL;
             }
         }
-        aoc_connection_destroy(&conn);
     } else {
         datum = toml_seek(res.toptab, "remote_engine.hostname");
         if (datum.type == TOML_STRING && datum.u.s) {
-            const aoc_connection_t *conn =
-                aoc_connection_create_hostname((char *) datum.u.s, are_port);
-            if (!_aoc_copy_connection(conn, &are)) {
+            are = aoc_connection_create_hostname(datum.u.s, are_port);
+            if (!are) {
                 if (auto_discover) {
                     log_warn("TOML: Remote Engine hostname lookup failed, "
                              "falling back to auto discovery");
@@ -199,7 +196,6 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
                     return NULL;
                 }
             }
-            aoc_connection_destroy(&conn);
         }
     }
 
@@ -217,6 +213,7 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
         if (!log_clients) {
             // ERROR: Bad Alloc??
             log_error("Bad Alloc??");
+            aoc_connection_destroy(&are);
             toml_free(res);
             return NULL;
         }
@@ -235,6 +232,7 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
                 !_aoc_type_ok(ehost, TOML_STRING,
                               "external_logger.hostname") ||
                 !_aoc_type_ok(eport, TOML_INT64, "external_logger.port")) {
+                aoc_connection_destroy(&are);
                 free(log_clients);
                 toml_free(res);
                 return NULL;
@@ -244,10 +242,9 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
 
             const aoc_connection_t *conn = NULL;
             if (eip.type == TOML_STRING && eip.u.s) {
-                conn = aoc_connection_create_ip((char *) eip.u.s, port);
+                conn = aoc_connection_create_ip(eip.u.s, port);
             } else if (ehost.type == TOML_STRING && ehost.u.s) {
-                conn = aoc_connection_create_hostname((char *) ehost.u.s,
-                                                      port);
+                conn = aoc_connection_create_hostname(ehost.u.s, port);
             }
             if (!_aoc_copy_connection(conn, &log_clients[n_log_clients])) {
                 log_warn("external_logger[%zu]: invalid or unresolvable", i);
@@ -289,17 +286,18 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
         file = _AOC_LOOKUP(LOG_LEVEL_NAMES, datum.u.s, eAOC_LOG_LEVEL_UNSET,
                            "log level");
     }
-    char *log_file_dir = NULL;
+    const char *log_file_dir = NULL;
     datum = toml_seek(res.toptab, "logging.log_directory");
     if (datum.type == TOML_STRING && datum.u.s) {
-        log_file_dir = (char *) datum.u.s;
+        log_file_dir = datum.u.s;
     }
 
     aoc_hndl *pConfig = aoc_create_instance(
-        rank, group_id, group_size, (char *) pp.u.s, watchdog_interval,
+        rank, group_id, group_size, pp.u.s, watchdog_interval,
         watchdog_retries, auto_launch, auto_discover, are, log_file_dir, print,
         file, log_clients, n_log_clients, ckpt, mem, restore);
 
+    aoc_connection_destroy(&are);
     free(log_clients);
     toml_free(res);
     return pConfig;

@@ -12,6 +12,10 @@
  * @copyright Copyright (c) 2026
  */
 
+// Indexing the client array needs sizeof(aoc_connection_t); fields stay
+// private to the submodule otherwise
+#define AOC_INTERNAL
+
 #include "aoc/aoc.h"
 
 #include <CppUTest/TestHarness_c.h>

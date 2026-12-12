@@ -5,7 +5,7 @@
  * @brief AOC deconstruction and standard getter interface
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -115,8 +115,7 @@ size_t aoc_get_logging_clients_size(const aoc_hndl *pConfig) {
         log_error("NULL Parameter");
         return 0;
     }
-    size_t n_clients = pConfig->n_log_clients;
-    return (n_clients > AOC_MAX_CLIENTS) ? AOC_MAX_CLIENTS : n_clients;
+    return pConfig->n_log_clients;
 }
 
 eAOC_error aoc_get_checkpoint_strategy(const aoc_hndl *pConfig,

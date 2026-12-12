@@ -2,8 +2,9 @@
  * @file aoc_block.c
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author Qwen4-35B-A3B OpenCode Free
- * @brief AOC block wire format: receive-side pointer reconstruction
- *        (aoc_ptr_init) and serialized size (aoc_instance_size)
+ * @brief AOC block wire format: block allocation, receive-side pointer
+ *        reconstruction (aoc_ptr_init), and serialized size
+ *        (aoc_instance_size)
  * @version 0.1
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
@@ -17,7 +18,43 @@
 
 #include "log.h"
 
+#include <malloc.h>
 #include <string.h>
+
+// Block layout (single contiguous allocation, safe to send over the network):
+//   [aoc_hndl struct][log_clients array][persistent_path string]
+//   [log_file_dir string]
+
+aoc_hndl *_aoc_alloc(size_t n_log_clients, size_t persistent_len,
+                     size_t log_file_dir_len) {
+    const size_t clients_size = n_log_clients * sizeof(aoc_connection_t);
+    const size_t total =
+        sizeof(aoc_hndl) + clients_size + persistent_len + log_file_dir_len;
+
+    uint8_t *block = calloc(1, total);
+    if (!block) {
+        return NULL;
+    }
+
+    aoc_hndl *pConfig = (aoc_hndl *) block;
+    char *base = (char *) block;
+
+    if (n_log_clients > 0) {
+        pConfig->log_clients = (aoc_connection_t *) (base + sizeof(aoc_hndl));
+    }
+
+    pConfig->persistent_path_offset =
+        (uint32_t) (sizeof(aoc_hndl) + clients_size);
+    pConfig->persistent_path = base + pConfig->persistent_path_offset;
+
+    if (log_file_dir_len > 0) {
+        pConfig->log_file_dir_offset =
+            (uint32_t) (pConfig->persistent_path_offset + persistent_len);
+        pConfig->log_file_dir = base + pConfig->log_file_dir_offset;
+    }
+
+    return pConfig;
+}
 
 aoc_hndl *aoc_ptr_init(void *ptr, size_t size) {
     if (!ptr || size < sizeof(aoc_hndl)) {
@@ -27,8 +64,8 @@ aoc_hndl *aoc_ptr_init(void *ptr, size_t size) {
 
     aoc_hndl *pConfig = (aoc_hndl *) ptr;
     if (pConfig->n_log_clients > AOC_MAX_CLIENTS) {
-        log_warn("OOB");
-        pConfig->n_log_clients = AOC_MAX_CLIENTS;
+        log_error("Too many log clients");
+        return NULL;
     }
 
     char *base = (char *) ptr;

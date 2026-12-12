@@ -2,7 +2,7 @@
  * @file aoc_init.c
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author Qwen4-35B-A3B OpenCode Free
- * @brief AOC instance creation from in-code configuration and block layout
+ * @brief AOC instance creation from in-code configuration
  * @version 0.1
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
@@ -16,53 +16,17 @@
 
 #include "log.h"
 
-#include <malloc.h>
 #include <string.h>
-
-// Block layout (single contiguous allocation, safe to send over the network):
-//   [aoc_hndl struct][log_clients array][persistent_path string]
-//   [log_file_dir string]
-
-static aoc_hndl *_aoc_alloc(size_t n_log_clients, size_t persistent_len,
-                            size_t log_file_dir_len) {
-    const size_t clients_size = n_log_clients * sizeof(aoc_connection_t);
-    const size_t total =
-        sizeof(aoc_hndl) + clients_size + persistent_len + log_file_dir_len;
-
-    uint8_t *block = calloc(1, total);
-    if (!block) {
-        return NULL;
-    }
-
-    aoc_hndl *pConfig = (aoc_hndl *) block;
-    char *base = (char *) block;
-
-    if (n_log_clients > 0) {
-        pConfig->log_clients = (aoc_connection_t *) (base + sizeof(aoc_hndl));
-    }
-
-    pConfig->persistent_path_offset =
-        (uint32_t) (sizeof(aoc_hndl) + clients_size);
-    pConfig->persistent_path = base + pConfig->persistent_path_offset;
-
-    if (log_file_dir_len > 0) {
-        pConfig->log_file_dir_offset =
-            (uint32_t) (pConfig->persistent_path_offset + persistent_len);
-        pConfig->log_file_dir = base + pConfig->log_file_dir_offset;
-    }
-
-    return pConfig;
-}
 
 aoc_hndl *aoc_create_instance(
     uint64_t rank, uint64_t group_id, uint64_t group_size,
-    char *persistent_path, int watchdog_interval, int watchdog_retries,
+    const char *persistent_path, int watchdog_interval, int watchdog_retries,
     bool auto_are_launch, bool auto_are_discover,
-    aoc_connection_t opt_remote_engine_connection, char *log_file_path,
-    eAOC_log_level print, eAOC_log_level file, aoc_connection_t *log_clients,
-    size_t n_log_clients, eAOC_ckptstrat default_checkpoint_strategy,
-    eAOC_memstrat default_memory_strategy,
-    eAOC_restorestrat default_restore_strategy) {
+    const aoc_connection_t *opt_remote_engine_connection,
+    const char *log_file_path, eAOC_log_level print, eAOC_log_level file,
+    const aoc_connection_t *log_clients, size_t n_log_clients,
+    eAOC_ckptstrat default_checkpoint_strategy, eAOC_memstrat
+    default_memory_strategy, eAOC_restorestrat default_restore_strategy) {
     if (!persistent_path) {
         log_error("NULL Parameter");
         return NULL;
@@ -110,7 +74,9 @@ aoc_hndl *aoc_create_instance(
 
     pConfig->auto_launch = auto_are_launch;
     pConfig->auto_discover = auto_are_discover;
-    pConfig->are = opt_remote_engine_connection;
+    if (opt_remote_engine_connection) {
+        pConfig->are = *opt_remote_engine_connection;
+    }
 
     pConfig->ckpt_strategy = default_checkpoint_strategy;
     pConfig->mem_strategy = default_memory_strategy;

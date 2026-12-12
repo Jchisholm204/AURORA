@@ -91,6 +91,7 @@ typedef enum aurora_operating_configuration_ckptstrat_e eAOC_ckptstrat;
 typedef enum aurora_operating_configuration_memstrat_e eAOC_memstrat;
 typedef enum aurora_operating_configuration_restorestrat_e
     eAOC_restorestrat;
+typedef struct aurora_operating_configuration aoc_hndl;
 
 struct aurora_operating_configuration
 #ifdef AOC_INTERNAL
@@ -99,11 +100,11 @@ struct aurora_operating_configuration
     uint64_t group_id;
     uint64_t group_size;
 
-    int watchdog_interval;
-    int watchdog_retries;
+    uint32_t watchdog_interval;
+    uint32_t watchdog_retries;
 
-    bool auto_launch;
-    bool auto_discover;
+    uint8_t auto_launch;
+    uint8_t auto_discover;
 
     eAOC_ckptstrat ckpt_strategy;
     eAOC_memstrat mem_strategy;
@@ -122,14 +123,18 @@ struct aurora_operating_configuration
     // Embedded connection data; the pointers below reference inside this
     // single block (log_clients array, then the strings)
     aoc_connection_t are;
+    aoc_connection_t *log_clients;
     char *persistent_path;
     char *log_file_dir;
-    aoc_connection_t *log_clients;
 }
 #endif
 ;
 
-typedef struct aurora_operating_configuration aoc_hndl;
+#ifdef AOC_INTERNAL
+// Internal: allocate the contiguous instance block (defined in aoc_block.c)
+aoc_hndl *_aoc_alloc(size_t n_log_clients, size_t persistent_len,
+                     size_t log_file_dir_len);
+#endif
 
 /**
  * @brief Create an AOC instance from configuration supplied in code.
@@ -148,8 +153,8 @@ typedef struct aurora_operating_configuration aoc_hndl;
  *        (< 0 selects the compiled default)
  * @param auto_are_launch Attempt to launch the ARE on the backend
  * @param auto_are_discover Automatically find and connect to the ARE
- * @param opt_remote_engine_connection ARE connection details; ignore when
- *        auto-discovering
+ * @param opt_remote_engine_connection ARE connection details (NULL = no
+ *        configured connection); ignore when auto-discovering
  * @param log_file_path Log output file path, or NULL
  * @param print Console logging level (UNSET selects the default)
  * @param file File logging level (UNSET selects the default)
@@ -164,13 +169,13 @@ typedef struct aurora_operating_configuration aoc_hndl;
  */
 extern aoc_hndl *aoc_create_instance(
     uint64_t rank, uint64_t group_id, uint64_t group_size,
-    char *persistent_path, int watchdog_interval, int watchdog_retries,
+    const char *persistent_path, int watchdog_interval, int watchdog_retries,
     bool auto_are_launch, bool auto_are_discover,
-    aoc_connection_t opt_remote_engine_connection, char *log_file_path,
-    eAOC_log_level print, eAOC_log_level file, aoc_connection_t *log_clients,
-    size_t n_log_clients, eAOC_ckptstrat default_checkpoint_strategy,
-    eAOC_memstrat default_memory_strategy,
-    eAOC_restorestrat default_restore_strategy);
+    const aoc_connection_t *opt_remote_engine_connection,
+    const char *log_file_path, eAOC_log_level print, eAOC_log_level file,
+    const aoc_connection_t *log_clients, size_t n_log_clients,
+    eAOC_ckptstrat default_checkpoint_strategy, eAOC_memstrat
+    default_memory_strategy, eAOC_restorestrat default_restore_strategy);
 
 /**
  * @brief Create an AOC instance by loading a TOML configuration file.
@@ -186,7 +191,7 @@ extern aoc_hndl *aoc_create_instance(
  * @param group_size Number of ranks in the group (minimum 1)
  * @return AOC handle, or NULL on load, parse, or allocation failure
  */
-extern aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank,
+extern aoc_hndl *aoc_load_instance(const char *toml_path, uint64_t rank,
                                    uint64_t group_id, uint64_t group_size);
 
 /**
