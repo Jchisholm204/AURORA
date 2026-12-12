@@ -4,12 +4,15 @@
  * @brief Connection Commands (part of the AURORA Command Runner)
  * @version 0.1
  * @date Created: 2026-04-02
- * @modified Last Modified: 2026-04-02
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
 
 #define ACR_INTERNAL
+// aoc_get_logging_clients hands out a contiguous array; indexing it needs
+// the complete connection type
+#define AOC_INTERNAL
 #include "acr/acr.h"
 #include "ads/ads.h"
 #include "ael/ael.h"
@@ -151,8 +154,8 @@ void *acr_cmd_connection_up(void *arg) {
         // Error correction is not implemented in the AOC v0.2.0 API
         pCli->pAFV = afv_create_instance(
             aoc_get_rank(pConfig), aoc_get_group_id(pConfig),
-            (int64_t) aoc_get_group_size(pConfig),
-            (char *) aoc_get_persistent_path(pConfig), false);
+            aoc_get_group_size(pConfig),
+            aoc_get_persistent_path(pConfig), false);
     });
 
     if (!pCli->pAFV) {

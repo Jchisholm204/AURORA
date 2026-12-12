@@ -4,12 +4,15 @@
  * @brief AURORA User Library - Initialization
  * @version 0.3
  * @date Created: 2026-04-02
- * @modified Last Modified: 2026-08-10
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
 
 #define AUL_INTERNAL
+// aoc_create_instance takes a contiguous client array and no public API
+// allocates one, so the complete connection type is needed here
+#define AOC_INTERNAL
 
 #include "ads/ads.h"
 #include "aul.h"
@@ -72,6 +75,7 @@ int AUL_Init(const aul_configuration_t *pCFG) {
 
     // Build the external logger connection list for the AOC block
     aoc_connection_t *log_clients = NULL;
+    size_t n_log_clients = 0;
     if (pCFG->opt_AEL_configs && pCFG->opt_n_AEL_configs > 0) {
         log_clients =
             calloc(pCFG->opt_n_AEL_configs, sizeof(aoc_connection_t));
@@ -87,9 +91,15 @@ int AUL_Init(const aul_configuration_t *pCFG) {
         for (size_t i = 0; i < pCFG->opt_n_AEL_configs; i++) {
             struct aul_external_logger_client_configuration *client =
                 &pCFG->opt_AEL_configs[i];
-            (void) snprintf(log_clients[i].ip, sizeof(log_clients[i].ip), "%s",
-                            client->ip);
-            log_clients[i].port = client->port;
+            const aoc_connection_t *conn =
+                aoc_connection_create_ip(client->ip, client->port);
+            if (!conn) {
+                // Mirrors the TOML loader: a bad entry is skipped, not fatal
+                log_warn("external_logger[%zu]: invalid or unresolvable", i);
+                continue;
+            }
+            log_clients[n_log_clients++] = *conn;
+            aoc_connection_destroy(&conn);
         }
     }
 
@@ -98,10 +108,10 @@ int AUL_Init(const aul_configuration_t *pCFG) {
         // opt_group_size < 1 (default -1): a single-rank group, the AOC minimum
         pCFG->opt_group_size > 0 ? (uint64_t) pCFG->opt_group_size : 1,
         pCFG->persistent_path, 0, 0, false,
-        pCFG->connection_mode == eAULCModeAuto, (aoc_connection_t) {0},
+        pCFG->connection_mode == eAULCModeAuto, NULL,
         // NULL: AOC's field is a log directory; opt_log_file is a file path
         NULL, eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET,
-        log_clients, log_clients ? pCFG->opt_n_AEL_configs : 0,
+        log_clients, n_log_clients,
         eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
     // The AOC block holds its own copy of the client list
     free(log_clients);
@@ -143,8 +153,8 @@ int AUL_Init(const aul_configuration_t *pCFG) {
     _aul_ctx.pAFV =
         afv_create_instance(aoc_get_rank(_aul_ctx.pConfig),
                             aoc_get_group_id(_aul_ctx.pConfig),
-                            (int64_t) aoc_get_group_size(_aul_ctx.pConfig),
-                            (char *) aoc_get_persistent_path(_aul_ctx.pConfig),
+                            aoc_get_group_size(_aul_ctx.pConfig),
+                            aoc_get_persistent_path(_aul_ctx.pConfig),
                             pCFG->use_error_correction);
 
     if (!_aul_ctx.pAFV) {

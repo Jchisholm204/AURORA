@@ -4,7 +4,7 @@
  * @brief File Versioning System
  * @version 0.2
  * @date Created: 2026-04-01
- * @modified Last Modified: 2026-04-02
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -22,8 +22,8 @@
 #include <string.h>
 
 afv_hndl *afv_create_instance(uint64_t rank, uint64_t group_id,
-                              int64_t group_size, char *persistent_path,
-                              bool with_ec) {
+                              int64_t group_size,
+                              const char *persistent_path, bool with_ec) {
     if (!persistent_path) {
         log_error("NULL Parameter");
         return NULL;
