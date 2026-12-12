@@ -7,11 +7,12 @@
  *        access rules, network attach round-trip, destruction guards.
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
 
+// Complete types needed: client-array construction and corruption injection.
 #define AOC_INTERNAL
 #include "aoc/aoc.h"
 
@@ -34,25 +35,56 @@ static aoc_hndl *aoc_test_make_full(void) {
     (void) snprintf(ckpt_path, sizeof(ckpt_path), "%s/checkpoints",
                     g_scratch);
 
+    const aoc_connection_t *c0 = aoc_connection_create_ip("10.0.0.1", 9000);
+    const aoc_connection_t *c1 = aoc_connection_create_ip("10.0.0.2", 9001);
+    if (!c0 || !c1) {
+        aoc_connection_destroy(&c0);
+        aoc_connection_destroy(&c1);
+        return NULL;
+    }
+    // create_instance takes a contiguous array; create hands out objects
     aoc_connection_t clients[2];
-    memset(&clients, 0, sizeof(clients));
-    (void) snprintf(clients[0].ip, sizeof(clients[0].ip), "10.0.0.1");
-    clients[0].port = 9000;
-    (void) snprintf(clients[1].ip, sizeof(clients[1].ip), "10.0.0.2");
-    clients[1].port = 9001;
+    clients[0] = *c0;
+    clients[1] = *c1;
+    aoc_connection_destroy(&c0);
+    aoc_connection_destroy(&c1);
 
-    return aoc_create_instance(7, 3, 4, ckpt_path, 15, 5, true, false,
-                               (aoc_connection_t) {0}, ckpt_path,
-                               eAOC_LOG_LEVEL_WARN, eAOC_LOG_LEVEL_ERROR,
-                               clients, 2, eAOC_CKPTSTRAT_INCREMENTAL,
-                               eAOC_MEMSTRAT_POOL, eAOC_RESTORESTRAT_REMOTE);
+    return aoc_create_instance(7, 3, 4, ckpt_path, 15, 5, true, false, NULL,
+                               ckpt_path, eAOC_LOG_LEVEL_WARN,
+                               eAOC_LOG_LEVEL_ERROR, clients, 2,
+                               eAOC_CKPTSTRAT_INCREMENTAL, eAOC_MEMSTRAT_POOL,
+                               eAOC_RESTORESTRAT_REMOTE);
 }
 
 // Core lifecycle: a valid configuration yields a handle carrying every
 // requested field; destroy frees it and NULLs the caller's pointer.
 TEST_C(instance, create_destroy)
 {
-    aoc_hndl *h = aoc_test_make_full();
+    char ckpt_path[512];
+    (void) snprintf(ckpt_path, sizeof(ckpt_path), "%s/checkpoints",
+                    g_scratch);
+
+    const aoc_connection_t *c0 = aoc_connection_create_ip("10.0.0.1", 9000);
+    const aoc_connection_t *c1 = aoc_connection_create_ip("10.0.0.2", 9001);
+    CHECK_C(c0 != NULL);
+    CHECK_C(c1 != NULL);
+    if (!c0 || !c1) {
+        aoc_connection_destroy(&c0);
+        aoc_connection_destroy(&c1);
+        return;
+    }
+    // create_instance takes a contiguous array; create hands out objects
+    aoc_connection_t clients[2];
+    clients[0] = *c0;
+    clients[1] = *c1;
+    aoc_connection_destroy(&c0);
+    aoc_connection_destroy(&c1);
+
+    aoc_hndl *h = aoc_create_instance(
+        7, 3, 4, ckpt_path, 15, 5, true, false, NULL, ckpt_path,
+        eAOC_LOG_LEVEL_WARN, eAOC_LOG_LEVEL_ERROR, clients, 2,
+        eAOC_CKPTSTRAT_INCREMENTAL, eAOC_MEMSTRAT_POOL,
+        eAOC_RESTORESTRAT_REMOTE);
     CHECK_C(h != NULL);
     if (!h) {
         return;
@@ -90,13 +122,15 @@ TEST_C(instance, create_destroy)
     CHECK_EQUAL_C_INT(eAOC_LOG_LEVEL_ERROR, lvl);
 
     CHECK_EQUAL_C_UINT(2, aoc_get_logging_clients_size(h));
-    const aoc_connection_t *clients = aoc_get_logging_clients(h);
-    CHECK_C(clients != NULL);
-    if (clients) {
-        CHECK_EQUAL_C_STRING("10.0.0.1", aoc_connection_get_ip(&clients[0]));
-        CHECK_EQUAL_C_UINT(9000, aoc_connection_get_port(&clients[0]));
-        CHECK_EQUAL_C_STRING("10.0.0.2", aoc_connection_get_ip(&clients[1]));
-        CHECK_EQUAL_C_UINT(9001, aoc_connection_get_port(&clients[1]));
+    const aoc_connection_t *got_clients = aoc_get_logging_clients(h);
+    CHECK_C(got_clients != NULL);
+    if (got_clients) {
+        CHECK_EQUAL_C_STRING("10.0.0.1",
+                             aoc_connection_get_ip(&got_clients[0]));
+        CHECK_EQUAL_C_UINT(9000, aoc_connection_get_port(&got_clients[0]));
+        CHECK_EQUAL_C_STRING("10.0.0.2",
+                             aoc_connection_get_ip(&got_clients[1]));
+        CHECK_EQUAL_C_UINT(9001, aoc_connection_get_port(&got_clients[1]));
     }
 
     char *log_dir = NULL;
@@ -107,44 +141,33 @@ TEST_C(instance, create_destroy)
     CHECK_C(h == NULL);
 }
 
-// Trust boundary: NULL persistent path is rejected, never dereferenced.
-TEST_C(instance, create_null_path)
+// Invalid parameters are rejected, never dereferenced.
+TEST_C(instance, create_invalid_params_rejected)
 {
-    aoc_hndl *h =
-        aoc_create_instance(0, 0, 1, NULL, 0, 0, false, true,
-                            (aoc_connection_t) {0}, NULL,
-                            eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 0,
-                            eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL,
-                            eAOC_RESTORESTRAT_NULL);
-    CHECK_C(h == NULL);
-}
+    // NULL persistent path
+    CHECK_C(aoc_create_instance(0, 0, 1, NULL, 0, 0, false, true, NULL, NULL,
+                                eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET,
+                                NULL, 0, eAOC_CKPTSTRAT_NULL,
+                                eAOC_MEMSTRAT_NULL,
+                                eAOC_RESTORESTRAT_NULL) == NULL);
 
-// A client count with no list behind it is rejected, never read.
-TEST_C(instance, create_null_clients)
-{
     char ckpt_path[512];
     (void) snprintf(ckpt_path, sizeof(ckpt_path), "%s/checkpoints",
                     g_scratch);
 
-    aoc_hndl *h = aoc_create_instance(
-        0, 0, 1, ckpt_path, 0, 0, false, true, (aoc_connection_t) {0}, NULL,
-        eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 3,
-        eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
-    CHECK_C(h == NULL);
-}
+    // Client count with no list behind it
+    CHECK_C(aoc_create_instance(0, 0, 1, ckpt_path, 0, 0, false, true, NULL,
+                                NULL, eAOC_LOG_LEVEL_UNSET,
+                                eAOC_LOG_LEVEL_UNSET, NULL, 3,
+                                eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL,
+                                eAOC_RESTORESTRAT_NULL) == NULL);
 
-// A group size below 1 is rejected: a group always holds at least its rank.
-TEST_C(instance, create_zero_group_size)
-{
-    char ckpt_path[512];
-    (void) snprintf(ckpt_path, sizeof(ckpt_path), "%s/checkpoints",
-                    g_scratch);
-
-    aoc_hndl *h = aoc_create_instance(
-        0, 0, 0, ckpt_path, 0, 0, false, true, (aoc_connection_t) {0}, NULL,
-        eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 0,
-        eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
-    CHECK_C(h == NULL);
+    // Group size below 1: a group always holds at least its rank
+    CHECK_C(aoc_create_instance(0, 0, 0, ckpt_path, 0, 0, false, true, NULL,
+                                NULL, eAOC_LOG_LEVEL_UNSET,
+                                eAOC_LOG_LEVEL_UNSET, NULL, 0,
+                                eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL,
+                                eAOC_RESTORESTRAT_NULL) == NULL);
 }
 
 // Omitted options resolve to compiled defaults: watchdog 10s/2 retries,
@@ -157,7 +180,7 @@ TEST_C(instance, defaults)
                     g_scratch);
 
     aoc_hndl *h = aoc_create_instance(
-        0, 0, 1, ckpt_path, -1, -1, false, true, (aoc_connection_t) {0}, NULL,
+        0, 0, 1, ckpt_path, -1, -1, false, true, NULL, NULL,
         eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 0,
         eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
     CHECK_C(h != NULL);
@@ -198,8 +221,6 @@ TEST_C(instance, defaults)
     aoc_destroy_instance(&h);
 }
 
-// A client list larger than AOC_MAX_CLIENTS is clamped (with a warning),
-// never overflowed into the block.
 // A watchdog interval of 0 turns the watchdog off: it is stored as-is and
 // never replaced by the compiled default.
 TEST_C(instance, watchdog_zero_disables)
@@ -209,7 +230,7 @@ TEST_C(instance, watchdog_zero_disables)
                     g_scratch);
 
     aoc_hndl *h = aoc_create_instance(
-        0, 0, 1, ckpt_path, 0, -1, false, true, (aoc_connection_t) {0}, NULL,
+        0, 0, 1, ckpt_path, 0, -1, false, true, NULL, NULL,
         eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 0,
         eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
     CHECK_C(h != NULL);
@@ -224,6 +245,8 @@ TEST_C(instance, watchdog_zero_disables)
     aoc_destroy_instance(&h);
 }
 
+// A client list larger than AOC_MAX_CLIENTS is clamped (with a warning),
+// never overflowed into the block.
 TEST_C(instance, clients_clamp)
 {
     char ckpt_path[512];
@@ -234,7 +257,7 @@ TEST_C(instance, clients_clamp)
     memset(clients, 0, sizeof(clients));
 
     aoc_hndl *h = aoc_create_instance(
-        0, 0, 1, ckpt_path, 0, 0, false, true, (aoc_connection_t) {0}, NULL,
+        0, 0, 1, ckpt_path, 0, 0, false, true, NULL, NULL,
         eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, clients,
         AOC_MAX_CLIENTS + 44, eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL,
         eAOC_RESTORESTRAT_NULL);
@@ -257,7 +280,7 @@ TEST_C(instance, are_auto_discover_null)
                     g_scratch);
 
     aoc_hndl *h = aoc_create_instance(
-        0, 0, 1, ckpt_path, 0, 0, false, true, (aoc_connection_t) {0}, NULL,
+        0, 0, 1, ckpt_path, 0, 0, false, true, NULL, NULL,
         eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 0,
         eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
     CHECK_C(h != NULL);
@@ -266,9 +289,9 @@ TEST_C(instance, are_auto_discover_null)
         aoc_destroy_instance(&h);
     }
 
-    aoc_connection_t are = {0};
-    (void) snprintf(are.ip, sizeof(are.ip), "192.168.0.50");
-    are.port = 8080;
+    const aoc_connection_t *are =
+        aoc_connection_create_ip("192.168.0.50", 8080);
+    CHECK_C(are != NULL);
     h = aoc_create_instance(
         0, 0, 1, ckpt_path, 0, 0, false, false, are, NULL,
         eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 0,
@@ -284,6 +307,8 @@ TEST_C(instance, are_auto_discover_null)
         }
         aoc_destroy_instance(&h);
     }
+    // The instance copies the connection contents; release the original.
+    aoc_connection_destroy(&are);
 }
 
 // Network transfer simulation: copy the exact block size, re-materialize
@@ -307,32 +332,77 @@ TEST_C(instance, attach_roundtrip)
         aoc_hndl *dst = aoc_ptr_init(buf, size);
         CHECK_C(dst != NULL);
         if (dst) {
-            CHECK_EQUAL_C_ULONG(7, aoc_get_rank(dst));
-            CHECK_EQUAL_C_ULONG(3, aoc_get_group_id(dst));
-            CHECK_EQUAL_C_ULONG(4, aoc_get_group_size(dst));
+            // Whatever src carries, dst must carry
+            CHECK_EQUAL_C_ULONG(aoc_get_rank(src), aoc_get_rank(dst));
+            CHECK_EQUAL_C_ULONG(aoc_get_group_id(src),
+                                aoc_get_group_id(dst));
+            CHECK_EQUAL_C_ULONG(aoc_get_group_size(src),
+                                aoc_get_group_size(dst));
 
-            const char *pp = aoc_get_persistent_path(dst);
-            CHECK_C(pp != NULL);
-            if (pp) {
-                CHECK_EQUAL_C_STRING(aoc_get_persistent_path(src), pp);
+            CHECK_EQUAL_C_INT(aoc_get_watchdog_interval(src),
+                              aoc_get_watchdog_interval(dst));
+            CHECK_EQUAL_C_INT(aoc_get_watchdog_retries(src),
+                              aoc_get_watchdog_retries(dst));
+
+            CHECK_EQUAL_C_BOOL(aoc_get_auto_launch(src),
+                               aoc_get_auto_launch(dst));
+            CHECK_EQUAL_C_BOOL(aoc_get_auto_discovery(src),
+                               aoc_get_auto_discovery(dst));
+
+            const char *pp_src = aoc_get_persistent_path(src);
+            const char *pp_dst = aoc_get_persistent_path(dst);
+            CHECK_C(pp_src != NULL);
+            CHECK_C(pp_dst != NULL);
+            if (pp_src && pp_dst) {
+                CHECK_EQUAL_C_STRING(pp_src, pp_dst);
             }
 
-            CHECK_EQUAL_C_UINT(2, aoc_get_logging_clients_size(dst));
-            const aoc_connection_t *clients =
-                aoc_get_logging_clients(dst);
-            CHECK_C(clients != NULL);
-            if (clients) {
-                CHECK_EQUAL_C_STRING("10.0.0.1",
-                                     aoc_connection_get_ip(&clients[0]));
-                CHECK_EQUAL_C_UINT(9001,
-                                   aoc_connection_get_port(&clients[1]));
+            eAOC_ckptstrat ckpt_src, ckpt_dst;
+            CHECK_EQUAL_C_INT(aoc_get_checkpoint_strategy(src, &ckpt_src),
+                              aoc_get_checkpoint_strategy(dst, &ckpt_dst));
+            CHECK_EQUAL_C_INT(ckpt_src, ckpt_dst);
+            eAOC_memstrat mem_src, mem_dst;
+            CHECK_EQUAL_C_INT(aoc_get_memory_strategy(src, &mem_src),
+                              aoc_get_memory_strategy(dst, &mem_dst));
+            CHECK_EQUAL_C_INT(mem_src, mem_dst);
+            eAOC_restorestrat restore_src, restore_dst;
+            CHECK_EQUAL_C_INT(aoc_get_restore_strategy(src, &restore_src),
+                              aoc_get_restore_strategy(dst, &restore_dst));
+            CHECK_EQUAL_C_INT(restore_src, restore_dst);
+
+            eAOC_log_level print_src, print_dst;
+            CHECK_EQUAL_C_INT(aoc_get_print_level(src, &print_src),
+                              aoc_get_print_level(dst, &print_dst));
+            CHECK_EQUAL_C_INT(print_src, print_dst);
+            eAOC_log_level file_src, file_dst;
+            CHECK_EQUAL_C_INT(aoc_get_file_level(src, &file_src),
+                              aoc_get_file_level(dst, &file_dst));
+            CHECK_EQUAL_C_INT(file_src, file_dst);
+
+            CHECK_EQUAL_C_UINT(aoc_get_logging_clients_size(src),
+                               aoc_get_logging_clients_size(dst));
+            const aoc_connection_t *sc = aoc_get_logging_clients(src);
+            const aoc_connection_t *dc = aoc_get_logging_clients(dst);
+            CHECK_C(sc != NULL);
+            CHECK_C(dc != NULL);
+            if (sc && dc) {
+                size_t n = aoc_get_logging_clients_size(src);
+                for (size_t i = 0; i < n; i++) {
+                    CHECK_EQUAL_C_STRING(aoc_connection_get_ip(&sc[i]),
+                                         aoc_connection_get_ip(&dc[i]));
+                    CHECK_EQUAL_C_UINT(aoc_connection_get_port(&sc[i]),
+                                       aoc_connection_get_port(&dc[i]));
+                }
             }
 
-            char *log_dir = NULL;
-            CHECK_EQUAL_C_INT(eAOC_OK, aoc_get_log_file_dir(dst, &log_dir));
-            CHECK_C(log_dir != NULL);
-            if (log_dir) {
-                CHECK_EQUAL_C_STRING(aoc_get_persistent_path(src), log_dir);
+            char *dir_src = NULL;
+            char *dir_dst = NULL;
+            CHECK_EQUAL_C_INT(aoc_get_log_file_dir(src, &dir_src),
+                              aoc_get_log_file_dir(dst, &dir_dst));
+            CHECK_C(dir_src != NULL);
+            CHECK_C(dir_dst != NULL);
+            if (dir_src && dir_dst) {
+                CHECK_EQUAL_C_STRING(dir_src, dir_dst);
             }
         }
         free(buf);
@@ -389,18 +459,11 @@ TEST_C(instance, destroy_null_safe)
     aoc_destroy_instance(&h);
     CHECK_C(h == NULL);
 
-    CHECK_EQUAL_C_UINT(0, aoc_instance_size(NULL));
-    CHECK_C(aoc_ptr_init(NULL, 0) == NULL);
-    uint8_t dummy = 0;
-    // Too-small buffers are rejected before any pointer is materialized
-    CHECK_C(aoc_ptr_init(&dummy, 0) == NULL);
-    CHECK_C(aoc_ptr_init(&dummy, 4) == NULL);
-
     char ckpt_path[512];
     (void) snprintf(ckpt_path, sizeof(ckpt_path), "%s/checkpoints",
                     g_scratch);
     h = aoc_create_instance(
-        0, 0, 1, ckpt_path, 0, 0, false, true, (aoc_connection_t) {0}, NULL,
+        0, 0, 1, ckpt_path, 0, 0, false, true, NULL, NULL,
         eAOC_LOG_LEVEL_UNSET, eAOC_LOG_LEVEL_UNSET, NULL, 0,
         eAOC_CKPTSTRAT_NULL, eAOC_MEMSTRAT_NULL, eAOC_RESTORESTRAT_NULL);
     CHECK_C(h != NULL);

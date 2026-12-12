@@ -7,7 +7,7 @@
  *        actual test from this translation unit (TestHarness_c.h pattern).
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -22,9 +22,7 @@ TEST_GROUP_C_WRAPPER(instance)
 };
 
 TEST_C_WRAPPER(instance, create_destroy)
-TEST_C_WRAPPER(instance, create_null_path)
-TEST_C_WRAPPER(instance, create_null_clients)
-TEST_C_WRAPPER(instance, create_zero_group_size)
+TEST_C_WRAPPER(instance, create_invalid_params_rejected)
 TEST_C_WRAPPER(instance, defaults)
 TEST_C_WRAPPER(instance, watchdog_zero_disables)
 TEST_C_WRAPPER(instance, clients_clamp)
