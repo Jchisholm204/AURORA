@@ -1,0 +1,14 @@
+# Golden example: hostname-based endpoints. Hostnames resolve through the
+# system lookup at load time ("localhost" becomes 127.0.0.1); an ARE hostname
+# that fails to resolve falls back to auto discovery when enabled.
+
+[checkpointing]
+persistent_path = "/tmp/checkpoints"
+
+[remote_engine]
+hostname = "localhost"
+port = 7000
+
+[[external_logger]]
+hostname = "localhost"
+port = 9000

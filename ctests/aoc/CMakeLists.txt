@@ -36,8 +36,10 @@ foreach(_body IN LISTS aoc_body_files)
     # CppUTest force-includes its malloc-interception macros into anything
     # linking CppUTest. Opt the test TUs out so test and library share one
     # allocator (same reasoning as ctests/afv).
+    # fixtures/ holds the golden TOML examples the tests load directly.
     target_compile_definitions(aoc_test_${surface} PRIVATE
         CPPUTEST_USE_MALLOC_MACROS
+        AOC_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
     )
 
     # Discovery: after each build, run the binary's -ll listing and write it

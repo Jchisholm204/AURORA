@@ -50,43 +50,7 @@ static char *aoc_test_write_toml(const char *name, const char *content) {
 // Every option from the spec example, all values verified round-trip.
 TEST_C(toml, load_full)
 {
-    char content[4096];
-    (void) snprintf(content, sizeof(content),
-                    "[checkpointing]\n"
-                    "persistent_path = \"%s/ckpts\"\n"
-                    "checksum = false\n"
-                    "\n"
-                    "[remote_engine]\n"
-                    "auto_launch = false\n"
-                    "auto_discovery = false\n"
-                    "hostname = \"localhost\"\n"
-                    "port = 8080\n"
-                    "watchdog_interval = 15\n"
-                    "watchdog_retries = 3\n"
-                    "\n"
-                    "[[external_logger]]\n"
-                    "hostname = \"localhost\"\n"
-                    "port = 9000\n"
-                    "\n"
-                    "[[external_logger]]\n"
-                    "ip = \"127.0.0.1\"\n"
-                    "port = 9001\n"
-                    "\n"
-                    "[strategies]\n"
-                    "checkpointing = \"incremental\"\n"
-                    "memory = \"pool\"\n"
-                    "restore = \"remote\"\n"
-                    "\n"
-                    "[logging]\n"
-                    "print_level = \"debug\"\n"
-                    "file_level = \"error\"\n"
-                    "log_directory = \"%s/logs\"\n",
-                    g_scratch, g_scratch);
-
-    char *toml_path = aoc_test_write_toml("full.toml", content);
-    CHECK_C(toml_path != NULL);
-
-    aoc_hndl *h = toml_path ? aoc_load_instance(toml_path, 7, 3, 4) : NULL;
+    aoc_hndl *h = aoc_load_instance(AOC_TEST_DATA_DIR "/full.toml", 7, 3, 4);
     CHECK_C(h != NULL);
     if (!h) {
         return;
@@ -99,7 +63,7 @@ TEST_C(toml, load_full)
     const char *pp = aoc_get_persistent_path(h);
     CHECK_C(pp != NULL);
     if (pp) {
-        CHECK_C(strstr(pp, g_scratch) == pp);
+        CHECK_EQUAL_C_STRING("/tmp/checkpoints", pp);
     }
 
     CHECK_EQUAL_C_INT(15, aoc_get_watchdog_interval(h));
@@ -146,6 +110,9 @@ TEST_C(toml, load_full)
     char *log_dir = NULL;
     CHECK_EQUAL_C_INT(eAOC_OK, aoc_get_log_file_dir(h, &log_dir));
     CHECK_C(log_dir != NULL);
+    if (log_dir) {
+        CHECK_EQUAL_C_STRING("/tmp", log_dir);
+    }
 
     aoc_destroy_instance(&h);
 }
@@ -155,16 +122,8 @@ TEST_C(toml, load_full)
 // INFO levels, no loggers).
 TEST_C(toml, load_minimal_defaults)
 {
-    char content[1024];
-    (void) snprintf(content, sizeof(content),
-                    "[checkpointing]\n"
-                    "persistent_path = \"%s/ckpts\"\n",
-                    g_scratch);
-
-    char *toml_path = aoc_test_write_toml("minimal.toml", content);
-    CHECK_C(toml_path != NULL);
-
-    aoc_hndl *h = toml_path ? aoc_load_instance(toml_path, 0, 0, 1) : NULL;
+    aoc_hndl *h =
+        aoc_load_instance(AOC_TEST_DATA_DIR "/minimal.toml", 0, 0, 1);
     CHECK_C(h != NULL);
     if (!h) {
         return;
@@ -208,19 +167,8 @@ TEST_C(toml, load_minimal_defaults)
 // keeps the compiled default (load_minimal_defaults).
 TEST_C(toml, load_watchdog_zero)
 {
-    char content[1024];
-    (void) snprintf(content, sizeof(content),
-                    "[checkpointing]\n"
-                    "persistent_path = \"%s/ckpts\"\n"
-                    "\n"
-                    "[remote_engine]\n"
-                    "watchdog_interval = 0\n",
-                    g_scratch);
-
-    char *toml_path = aoc_test_write_toml("watchdog_zero.toml", content);
-    CHECK_C(toml_path != NULL);
-
-    aoc_hndl *h = toml_path ? aoc_load_instance(toml_path, 0, 0, 1) : NULL;
+    aoc_hndl *h =
+        aoc_load_instance(AOC_TEST_DATA_DIR "/watchdog_zero.toml", 0, 0, 1);
     CHECK_C(h != NULL);
     if (!h) {
         return;
@@ -365,24 +313,8 @@ TEST_C(toml, load_too_many_loggers)
 // lookup: "localhost" becomes 127.0.0.1.
 TEST_C(toml, load_hostname_logger)
 {
-    char content[1024];
-    (void) snprintf(content, sizeof(content),
-                    "[checkpointing]\n"
-                    "persistent_path = \"%s/ckpts\"\n"
-                    "\n"
-                    "[remote_engine]\n"
-                    "hostname = \"localhost\"\n"
-                    "port = 7000\n"
-                    "\n"
-                    "[[external_logger]]\n"
-                    "hostname = \"localhost\"\n"
-                    "port = 9000\n",
-                    g_scratch);
-
-    char *toml_path = aoc_test_write_toml("hostlogger.toml", content);
-    CHECK_C(toml_path != NULL);
-
-    aoc_hndl *h = toml_path ? aoc_load_instance(toml_path, 0, 0, 1) : NULL;
+    aoc_hndl *h =
+        aoc_load_instance(AOC_TEST_DATA_DIR "/hostname_logger.toml", 0, 0, 1);
     CHECK_C(h != NULL);
     if (!h) {
         return;
