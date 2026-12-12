@@ -5,7 +5,7 @@
  * @brief AOC instance creation from in-code configuration and block layout
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -22,8 +22,6 @@
 // Block layout (single contiguous allocation, safe to send over the network):
 //   [aoc_hndl struct][log_clients array][persistent_path string]
 //   [log_file_dir string]
-// String offsets are stored in the struct so a received block can rebuild its
-// internal pointers with aoc_ptr_init (see aoc_block.c).
 
 static aoc_hndl *_aoc_alloc(size_t n_log_clients, size_t persistent_len,
                             size_t log_file_dir_len) {

@@ -20,7 +20,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Overridable compile-time constants
 #ifndef BIT
 #define BIT(x) ((1) << (x))
 #endif
@@ -29,8 +28,7 @@
 #define AOC_MAX_CLIENTS 256
 #endif
 
-// Compiled-in defaults, used when a configuration option is omitted (or set
-// to its *_NULL value). Override at compile time with -D<name>=<value>.
+// Compiled-in defaults for omitted options; override any with -D<name>=<value>
 #ifndef AOC_WATCHDOG_INTERVAL_DEFAULT
 #define AOC_WATCHDOG_INTERVAL_DEFAULT 10
 #endif
@@ -52,20 +50,14 @@
 
 enum aurora_operating_configuration_error_e {
     eAOC_OK = 0,
-
-    // Caller errors
     eAOC_ERR_NULL = BIT(0),
-
-    // Configuration load errors
     eAOC_ERR_FILE = BIT(1),
 
-    // Informational: the getter returned a compiled-in default because the
-    // configured value was its *_NULL option
+    // Informational, not an error: a getter returned a compiled default
     eAOC_WARN_DEFAULT = BIT(2),
 };
 
 enum aurora_operating_configuration_log_level_e {
-    // Unset: getters resolve to eAOC_LOG_LEVEL_DEFAULT
     eAOC_LOG_LEVEL_UNSET = 0,
     eAOC_LOG_LEVEL_TRACE,
     eAOC_LOG_LEVEL_DEBUG,
@@ -76,21 +68,18 @@ enum aurora_operating_configuration_log_level_e {
 };
 
 enum aurora_operating_configuration_ckptstrat_e {
-    // Unset: getters resolve to eAOC_CKPTSTRAT_DEFAULT
     eAOC_CKPTSTRAT_NULL = 0,
     eAOC_CKPTSTRAT_FULL,
     eAOC_CKPTSTRAT_INCREMENTAL,
 };
 
 enum aurora_operating_configuration_memstrat_e {
-    // Unset: getters resolve to eAOC_MEMSTRAT_DEFAULT
     eAOC_MEMSTRAT_NULL = 0,
     eAOC_MEMSTRAT_ALL,
     eAOC_MEMSTRAT_POOL,
 };
 
 enum aurora_operating_configuration_restorestrat_e {
-    // Unset: getters resolve to eAOC_RESTORESTRAT_DEFAULT
     eAOC_RESTORESTRAT_NULL = 0,
     eAOC_RESTORESTRAT_LOCAL,
     eAOC_RESTORESTRAT_REMOTE,

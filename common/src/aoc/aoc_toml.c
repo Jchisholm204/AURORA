@@ -21,9 +21,7 @@
 #include <malloc.h>
 #include <strings.h>
 
-// Case-insensitive name -> enum lookup shared by the TOML strategy and
-// log-level parsers. An unmatched name logs and returns `unset`, the enum's
-// "use the compiled default" sentinel.
+// Case-insensitive lookup; unmatched names warn and return the unset sentinel
 struct _aoc_name_value {
     const char *name;
     int value;
@@ -67,8 +65,6 @@ static const struct _aoc_name_value RESTORESTRAT_NAMES[] = {
     {"REMOTE", eAOC_RESTORESTRAT_REMOTE},
 };
 
-// Copy a standalone connection into an embedded one; the standalone object is
-// always freed. Returns false when the source is NULL (lookup/alloc failed).
 static bool _aoc_copy_connection(const aoc_connection_t *src,
                                  aoc_connection_t *dst) {
     assert(dst != NULL);
@@ -79,9 +75,7 @@ static bool _aoc_copy_connection(const aoc_connection_t *src,
     return true;
 }
 
-// A known key present with the wrong type is a hard error: the config says
-// something the loader cannot read, and silently defaulting would hide it.
-// An absent key (TOML_UNKNOWN) is fine — the caller applies its default.
+// Wrong type is a hard error; an absent key (TOML_UNKNOWN) is fine
 static bool _aoc_type_ok(toml_datum_t datum, toml_type_t expect,
                          const char *key) {
     if (datum.type == TOML_UNKNOWN || datum.type == expect) {
@@ -91,8 +85,6 @@ static bool _aoc_type_ok(toml_datum_t datum, toml_type_t expect,
     return false;
 }
 
-// Every optional key the loader knows and its required type. The required
-// checkpointing.persistent_path is checked separately (missing is an error).
 static const struct _aoc_typed_key {
     const char *key;
     toml_type_t type;
@@ -127,7 +119,6 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
         return NULL;
     }
 
-    // Reject the whole file if any known optional key has the wrong type
     for (size_t i = 0;
          i < sizeof(OPTIONAL_KEYS) / sizeof(OPTIONAL_KEYS[0]); i++) {
         if (!_aoc_type_ok(toml_seek(res.toptab, OPTIONAL_KEYS[i].key),
@@ -137,7 +128,6 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
         }
     }
 
-    // Required: persistent checkpoint path (wrong type or missing both fail)
     toml_datum_t pp = toml_seek(res.toptab, "checkpointing.persistent_path");
     if (!_aoc_type_ok(pp, TOML_STRING, "checkpointing.persistent_path")) {
         toml_free(res);
@@ -149,7 +139,6 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
         return NULL;
     }
 
-    // Remote engine: omitted options default to auto-discovery
     bool auto_launch = false;
     bool auto_discover = true;
     toml_datum_t datum = toml_seek(res.toptab, "remote_engine.auto_launch");
@@ -183,8 +172,6 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
         const aoc_connection_t *conn =
             aoc_connection_create_ip((char *) datum.u.s, are_port);
         if (!_aoc_copy_connection(conn, &are)) {
-            // An explicit engine that fails to resolve falls back to auto
-            // discovery only when discovery is enabled (the default)
             if (auto_discover) {
                 log_warn("TOML: Remote Engine IP connection failed, "
                          "falling back to auto discovery");
@@ -216,7 +203,6 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
         }
     }
 
-    // External loggers: [[external_logger]] array of ip/hostname + port
     aoc_connection_t *log_clients = NULL;
     size_t n_log_clients = 0;
     datum = toml_get(res.toptab, "external_logger");
@@ -272,7 +258,6 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
         }
     }
 
-    // Default strategies: missing options stay NULL (compiled defaults)
     eAOC_ckptstrat ckpt = eAOC_CKPTSTRAT_NULL;
     eAOC_memstrat mem = eAOC_MEMSTRAT_NULL;
     eAOC_restorestrat restore = eAOC_RESTORESTRAT_NULL;
@@ -292,7 +277,6 @@ aoc_hndl *aoc_load_instance(char *toml_path, uint64_t rank, uint64_t group_id,
                               eAOC_RESTORESTRAT_NULL, "restore strategy");
     }
 
-    // Logging
     eAOC_log_level print = eAOC_LOG_LEVEL_UNSET;
     eAOC_log_level file = eAOC_LOG_LEVEL_UNSET;
     datum = toml_seek(res.toptab, "logging.print_level");

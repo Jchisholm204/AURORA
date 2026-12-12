@@ -6,7 +6,7 @@
  *        (aoc_ptr_init) and serialized size (aoc_instance_size)
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -27,7 +27,6 @@ aoc_hndl *aoc_ptr_init(void *ptr, size_t size) {
 
     aoc_hndl *pConfig = (aoc_hndl *) ptr;
     if (pConfig->n_log_clients > AOC_MAX_CLIENTS) {
-        // Overflow Error
         log_warn("OOB");
         pConfig->n_log_clients = AOC_MAX_CLIENTS;
     }
@@ -35,7 +34,6 @@ aoc_hndl *aoc_ptr_init(void *ptr, size_t size) {
     char *base = (char *) ptr;
     if (size < sizeof(aoc_hndl) +
                     pConfig->n_log_clients * sizeof(aoc_connection_t)) {
-        // Truncated block: not enough room for the client array
         log_error("Truncated AOC block");
         return NULL;
     }
@@ -44,10 +42,8 @@ aoc_hndl *aoc_ptr_init(void *ptr, size_t size) {
                                ? (aoc_connection_t *) (base + sizeof(aoc_hndl))
                                : NULL;
 
-    // Strings: offsets must point past the struct and client array (an
-    // offset inside either is a corrupted block), fit in the block, and each
-    // string must be NUL-terminated inside it without overlapping the
-    // previous one (a truncated send leaves no terminator)
+    // Strings: offsets must point past the struct+client array and fit in the
+    // block; each string must be NUL-terminated inside it, without overlap
     const size_t strings_start =
         sizeof(aoc_hndl) +
         (size_t) pConfig->n_log_clients * sizeof(aoc_connection_t);
@@ -60,7 +56,6 @@ aoc_hndl *aoc_ptr_init(void *ptr, size_t size) {
     const size_t pp_len =
         strnlen(pConfig->persistent_path, size - pConfig->persistent_path_offset);
     if (pp_len == size - pConfig->persistent_path_offset) {
-        // Unterminated: no NUL within the received bytes
         log_error("Truncated AOC block");
         return NULL;
     }
