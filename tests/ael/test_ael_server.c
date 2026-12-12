@@ -3,6 +3,7 @@
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author DeepSeek-V4.1-Flash OpenCode Free
  * @author qwen 3.5 9b
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief AEL UDP server example.
  *
  * Creates an AEL handle bound to PORT and logs every valid ael_message_t
@@ -10,11 +11,13 @@
  *
  * @version 0.1
  * @date Created: 2026-10-25
- * @modified Last Modified: 2026-10-27
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
 
+// Direct field checks on received messages need the internal layout
+#define AEL_INTERNAL
 #include "ael_cdefs.h"
 #include "log.h"
 
@@ -52,7 +55,10 @@ int main(void) {
 
     while (!g_stop) {
         ael_message_t msg;
-        eAEL_error rx_status = ael_recv_message(pHndl, &msg, -1);
+        eAEL_error rx_status = ael_recv_wait(pHndl, -1);
+        if (rx_status == eAEL_OK) {
+            rx_status = ael_recv_message(pHndl, &msg);
+        }
 
         if (rx_status == eAEL_OK) {
             _log_received_message(&msg);

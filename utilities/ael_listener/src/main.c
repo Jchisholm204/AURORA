@@ -2,10 +2,11 @@
  * @file main.c
  * @author Connor Leung (https://github.com/connor-leung)
  * @author Claude Opus 5.5 (claude-opus-5-5) Claude Code
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief AEL aggregate listener: logs AEL events to stdout and a CSV
  * @version 0.2
  * @date Created: 2026-11-03
- * @modified Last Modified: 2026-11-06
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  *
@@ -249,8 +250,8 @@ int main(int argc, char *argv[]) {
         goto cleanup;
     }
 
-    /* Receive-only handle: no origin, rank, group, or recipients */
-    pAEL = ael_create_instance(eAEL_N_ORIGIN, 0, 0, 0, port, 0);
+    /* Receive-only handle: HOST origin, no rank, group, or recipients */
+    pAEL = ael_create_instance(eAEL_ORIGIN_HOST, 0, 0, 0, port, 0);
     if (!pAEL) {
         goto cleanup;
     }
@@ -261,7 +262,10 @@ int main(int argc, char *argv[]) {
 
     while (!g_stop) {
         ael_message_t msg;
-        eAEL_error status = ael_recv_message(pAEL, &msg, -1);
+        eAEL_error status = ael_recv_wait(pAEL, -1);
+        if (status == eAEL_OK) {
+            status = ael_recv_message(pAEL, &msg);
+        }
 
         if (status != eAEL_OK) {
             if (status & eAEL_ERR_FATAL) {

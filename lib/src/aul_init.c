@@ -1,6 +1,7 @@
 /**
  * @file aul_init.c
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief AURORA User Library - Initialization
  * @version 0.3
  * @date Created: 2026-04-02
@@ -124,7 +125,7 @@ int AUL_Init(const aul_configuration_t *pCFG) {
         return -2;
     }
 
-    _aul_ctx.pAEL = ael_create_instance(eAEL_ORIGIN_MPI,
+    _aul_ctx.pAEL = ael_create_instance(eAEL_ORIGIN_AUL,
                                         aoc_get_rank(_aul_ctx.pConfig),
                                         aoc_get_group_id(_aul_ctx.pConfig),
                                         aoc_get_group_size(_aul_ctx.pConfig), 0,
@@ -136,17 +137,14 @@ int AUL_Init(const aul_configuration_t *pCFG) {
     }
 
     // Register External Logger recipients if any
-    if (pCFG->opt_AEL_configs && pCFG->opt_n_AEL_configs > 0) {
-        for (size_t i = 0; i < pCFG->opt_n_AEL_configs && i < AOC_MAX_CLIENTS;
-             i++) {
-            struct aul_external_logger_client_configuration *client =
-                &pCFG->opt_AEL_configs[i];
-
-            eAEL_error ael_status =
-                ael_add_recipient(_aul_ctx.pAEL, client->ip, client->port);
-            if (ael_status != eAEL_OK) {
-                log_warn("Configuration Failed = 0x%x", ael_status);
-            }
+    const aoc_connection_t *log_clients_rx =
+        aoc_get_logging_clients(_aul_ctx.pConfig);
+    size_t n_rx_clients = aoc_get_logging_clients_size(_aul_ctx.pConfig);
+    for (size_t i = 0; i < n_rx_clients && log_clients_rx; i++) {
+        eAEL_error ael_status =
+            ael_add_recipient(_aul_ctx.pAEL, &log_clients_rx[i]);
+        if (ael_status != eAEL_OK) {
+            log_warn("Configuration Failed = 0x%x", ael_status);
         }
     }
 

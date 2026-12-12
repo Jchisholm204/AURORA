@@ -2,6 +2,7 @@
  * @file test_ael_recv_bad.c
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author DeepSeek-V4.1-Flash OpenCode Free
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief AEL receive-path rejection tests.
  *
  * Feeds malformed and hostile datagrams to ael_recv_message() on loopback and
@@ -12,7 +13,7 @@
  *
  * @version 0.1
  * @date Created: 2026-10-28
- * @modified Last Modified: 2026-10-28
+ * @modified Last Modified: 2026-12-11
  *
  * @copyright Copyright (c) 2026
  */
@@ -81,7 +82,11 @@ static void assert_check(bool condition, const char *name, const char *what) {
  */
 static eAEL_error receive_with_sentinel(ael_hndl *pHndl, ael_message_t *msg) {
     memset(msg, AEL_MSG_SENTINEL, sizeof(*msg));
-    return ael_recv_message(pHndl, msg, AEL_BAD_TEST_TIMEOUT_MS);
+    eAEL_error status = ael_recv_wait(pHndl, AEL_BAD_TEST_TIMEOUT_MS);
+    if (status != eAEL_OK) {
+        return status;
+    }
+    return ael_recv_message(pHndl, msg);
 }
 
 static int create_test_socket(void) {

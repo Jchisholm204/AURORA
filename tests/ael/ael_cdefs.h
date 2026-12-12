@@ -3,10 +3,11 @@
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author DeepSeek-V4.1-Flash OpenCode Free
  * @author qwen 3.5 9b
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief Shared AEL event helpers.
  * @version 0.1
  * @date Created: 2026-10-25
- * @modified Last Modified: 2026-10-26
+ * @modified Last Modified: 2026-12-11
  *
  * @copyright Copyright (c) 2026
  */
@@ -65,14 +66,20 @@ static inline const char *ael_event_name(eAEL_event code) {
 
 static inline const char *ael_origin_name(eAEL_origin code) {
     switch (code) {
-    case eAEL_ORIGIN_HOST:
-        return "HOST";
     case eAEL_ORIGIN_ARE:
         return "ARE";
+    case eAEL_ORIGIN_AUL:
+        return "AUL";
     case eAEL_ORIGIN_SMARTNIC:
         return "SmartNIC";
-    case eAEL_ORIGIN_MPI:
-        return "MPI";
+    case eAEL_ORIGIN_HOST:
+        return "HOST";
+    case eAEL_ORIGIN_PMI:
+        return "PMI";
+    case eAEL_ORIGIN_SKED:
+        return "SKED";
+    case eAEL_ORIGIN_FAIL:
+        return "FAIL";
     default:
         return "unknown";
     }

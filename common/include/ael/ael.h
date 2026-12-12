@@ -3,10 +3,11 @@
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author DeepSeek-V4.1-Flash OpenCode Free
  * @author qwen 3.5 9b
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief AURORA External Logger interface
- * @version 0.1
+ * @version 0.2
  * @date Created: 2026-10-26
- * @modified Last Modified: 2026-10-28
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -14,7 +15,10 @@
 #ifndef _AEL_AEL_H_
 #define _AEL_AEL_H_
 
+#include "ael_message.h"
 #include "ael_packet.h"
+
+#include "aoc/aoc_connection.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -27,31 +31,6 @@
 #ifndef BIT
 #define BIT(x) ((1) << (x))
 #endif
-
-enum aurora_external_logger_error_e {
-    eAEL_OK = 0,
-
-    /* Transient: retry, or discard the datagram and continue */
-    eAEL_ERR_INTR = BIT(0),
-    eAEL_ERR_TIMEOUT = BIT(1),
-    eAEL_ERR_SIZE = BIT(2),
-    eAEL_ERR_CRC = BIT(3),
-    eAEL_ERR_EVENT = BIT(4),
-    eAEL_ERR_ORIGIN = BIT(5),
-    eAEL_ERR_SEND = BIT(6),
-
-    /* Caller errors: fatal, the handle itself remains valid */
-    eAEL_ERR_NULL = BIT(7),
-    eAEL_ERR_COUNT = BIT(8),
-    eAEL_ERR_IP = BIT(9),
-
-    /* Handle errors: fatal */
-    eAEL_ERR_SOCKET = BIT(10),
-    eAEL_ERR_RECV = BIT(11),
-
-    /* Retrying the same call cannot succeed */
-    eAEL_ERR_FATAL = BIT(12),
-};
 
 struct aurora_external_logger_hndl
 #ifdef AEL_INTERNAL
@@ -73,23 +52,7 @@ struct aurora_external_logger_hndl
 #endif
 ;
 
-struct aurora_external_logger_message {
-    uint64_t rank;
-    uint64_t group_id;
-    eAEL_origin origin;
-    uint64_t timestamp_ns;
-    eAEL_event event;
-
-    uint32_t from_ip;
-    uint16_t from_port;
-
-    ael_payload_t payload;
-    char event_message[AEL_EVENT_MSG_LEN];
-};
-
-typedef enum aurora_external_logger_error_e eAEL_error;
 typedef struct aurora_external_logger_hndl ael_hndl;
-typedef struct aurora_external_logger_message ael_message_t;
 
 /**
  * @brief Allocate an AEL handle, open its UDP socket, and bind it locally.
@@ -117,13 +80,27 @@ extern void ael_destroy_instance(ael_hndl **ppHndl);
 /**
  * @brief Add a recipient peer for outbound packet delivery.
  *
+ * Recipients cannot be removed and duplicates are not checked.
+ *
  * @param pHndl AEL handle
- * @param ip Recipient peer IP address (IPv4 dotted-decimal string)
- * @param port Recipient peer port in host byte order
+ * @param pConnection Recipient endpoint (IP and port from the connection)
  * @return eAEL_OK on success, or an eAEL_error code on failure
  */
-extern eAEL_error ael_add_recipient(ael_hndl *pHndl, const char *ip,
-                                    uint16_t port);
+extern eAEL_error ael_add_recipient(ael_hndl *pHndl,
+                                    const aoc_connection_t *pConnection);
+
+/**
+ * @brief Send a caller-built message object to all configured recipients.
+ *
+ * The message is finalized (CRC applied) before transmission; the first 128
+ * bytes of the message are what goes on the wire.
+ *
+ * @param pHndl AEL handle
+ * @param pMsg Message object, built with ael_message_create/ael_message_init
+ *             plus a payload initializer
+ * @return eAEL_OK, or an eAEL_error code
+ */
+extern eAEL_error ael_send_message(ael_hndl *pHndl, ael_message_t *pMsg);
 
 /**
  * @brief Send a client connect event.
@@ -198,7 +175,32 @@ extern eAEL_error ael_send_region(ael_hndl *pHndl, eAEL_event id,
                                   const char *name, const char *event_message);
 
 /**
- * @brief Receive and decode one valid AEL message from any sender.
+ * @brief Non-blocking check for pending datagrams.
+ *
+ * Reports how many datagrams are queued on the socket. On Linux the kernel
+ * only reports the head datagram, so the count saturates at 1 while datagrams
+ * are pending; re-check after each receive to drain the queue.
+ *
+ * @param pHndl AEL handle
+ * @param pAvailable_msgs Output: number of pending messages
+ * @return eAEL_OK, or an eAEL_error code
+ */
+extern eAEL_error ael_recv_size(ael_hndl *pHndl, size_t *pAvailable_msgs);
+
+/**
+ * @brief Wait for a datagram to arrive.
+ *
+ * @param pHndl AEL handle
+ * @param timeout_ms Timeout in milliseconds: negative blocks indefinitely,
+ *                    zero polls without blocking,
+ *                    positive waits up to the given time
+ * @return eAEL_OK when a datagram is pending, eAEL_ERR_TIMEOUT when the
+ *         timeout expires first, or an eAEL_error code
+ */
+extern eAEL_error ael_recv_wait(ael_hndl *pHndl, int timeout_ms);
+
+/**
+ * @brief Receive and decode one pending AEL message from any sender.
  *
  * The datagram size, CRC, and event code are validated before the record is
  * decoded. *pMsg is only written when eAEL_OK is returned; on any other return
@@ -206,13 +208,9 @@ extern eAEL_error ael_send_region(ael_hndl *pHndl, eAEL_event id,
  *
  * @param pHndl AEL handle
  * @param pMsg Decoded message output
- * @param timeout_ms Receive timeout in milliseconds:
- *                   negative blocks indefinitely,
- *                   zero polls without blocking,
- *                   positive waits up to the given time
- * @return eAEL_OK, or an eAEL_error code
+ * @return eAEL_OK, eAEL_ERR_TIMEOUT if no datagram is pending, or an
+ *         eAEL_error code
  */
-extern eAEL_error ael_recv_message(ael_hndl *pHndl, ael_message_t *pMsg,
-                                   int timeout_ms);
+extern eAEL_error ael_recv_message(ael_hndl *pHndl, ael_message_t *pMsg);
 
 #endif

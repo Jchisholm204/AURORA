@@ -13,6 +13,10 @@ target_include_directories(${TARG} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
 target_compile_options(${TARG} PRIVATE ${GENERIC_COMPILE_OPTIONS})
 
+# The listener reads message fields (source IP/port, timestamp) that have no
+# public accessors yet; it is first-party code, same as the ctests
+target_compile_definitions(${TARG} PRIVATE AEL_INTERNAL)
+
 set_target_properties(${TARG} PROPERTIES
     INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}"
 )

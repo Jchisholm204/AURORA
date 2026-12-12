@@ -1,6 +1,7 @@
 /**
  * @file acr_cmd_connection.c
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief Connection Commands (part of the AURORA Command Runner)
  * @version 0.1
  * @date Created: 2026-04-02
@@ -183,13 +184,7 @@ void *acr_cmd_connection_up(void *arg) {
     const aoc_connection_t *log_clients = aoc_get_logging_clients(pConfig);
     size_t n_log_clients = aoc_get_logging_clients_size(pConfig);
     for (size_t i = 0; i < n_log_clients && log_clients; i++) {
-        const char *ip = aoc_connection_get_ip(&log_clients[i]);
-        if (!ip) {
-            log_warn("external logger %zu has no IP", i);
-            continue;
-        }
-        eAEL_error err = ael_add_recipient(
-            pCli->pAEL, ip, aoc_connection_get_port(&log_clients[i]));
+        eAEL_error err = ael_add_recipient(pCli->pAEL, &log_clients[i]);
         if (err != eAEL_OK) {
             log_error("Failed to add AEL recipient %zu: 0x%x", i, err);
         }
