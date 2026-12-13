@@ -1,5 +1,5 @@
 # Failure Injection Wrapper (FIW): the shared wrapper library (libfiw.a)
-# plus the crash_this_node_* executables. Kept out of libaroc.a: executables
+# plus the crash_this_node* executables. Kept out of libaroc.a: executables
 # link fiw + aroc. Subproject added from the root CMakeLists under
 # BUILD_UTILITIES.
 
@@ -24,18 +24,17 @@ target_link_libraries(${FIW_LIB_TARG} PUBLIC
 )
 
 # Wrappers that exist so far; future ones (sigstop, sysrq, hwpoison, mce)
-# are one entry each in this list
-set(FIW_WRAPPERS nofail sigfault)
+# are one entry each in this list. Target name matches its source stem.
+set(FIW_WRAPPERS crash_this_node crash_this_node_nofail
+                 crash_this_node_sigfault)
 
 # Install list collected from the same wrapper list, so a new wrapper can
 # never be built but silently skipped by install()
 set(FIW_INSTALL_TARGETS ${FIW_LIB_TARG})
 
-foreach(short ${FIW_WRAPPERS})
-    set(targ crash_this_node_${short})
-
+foreach(targ ${FIW_WRAPPERS})
     add_executable(${targ}
-        ${CMAKE_CURRENT_SOURCE_DIR}/src/crash_this_node_${short}.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/${targ}.c
     )
 
     target_compile_options(${targ} PRIVATE ${GENERIC_COMPILE_OPTIONS})

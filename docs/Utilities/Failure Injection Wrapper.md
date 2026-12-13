@@ -21,7 +21,7 @@ Wraps common failure tools inside targeted injectors.
 	- The AEL event polling interval (defaults 100ms)
 	- The AEL target ip:port to broadcast failure events to; repeat the flag for multiple targets (defaults to none)
 - Requires:
-	- The PID of the program to inject faults into
+	- The PID of the program to inject faults into (or launch it with the program launcher below, which starts the program itself)
 	- The AEL origin group to watch for events (AUL, ARE)
 	- The numeric group id of the watched group, used for the ALG completion check (--group)
 	- The AEL event type to crash on (checkpoint start/end, region add/remove)
@@ -30,7 +30,20 @@ Wraps common failure tools inside targeted injectors.
 ```sh
 ./build/utilities/fiw/crash_this_node_${TOOL} --port=${PORT} --origin={ORIGIN} --event=${EVENT} --id=${PYLD_ID} --group=${GROUP_ID} --instant --crashpid=${APP_PID} --timeout=-1 --poll=100 --ael="${AEL_IP}:${AEL_PORT}"
 ```
+
+The launcher variant runs the program itself, mpirun style: fiw options first, then `--`, then the program and its arguments. The program is held until the watched event fires; it is launched only then and runs normally, and the wrapper exits with the program's exit status. It takes no `--crashpid`:
+
+```sh
+./build/utilities/fiw/crash_this_node --port=${PORT} --origin={ORIGIN} --event=${EVENT} --id=${PYLD_ID} --group=${GROUP_ID} --instant --timeout=-1 --poll=100 --ael="${AEL_IP}:${AEL_PORT}" -- ${PROGRAM} ${PROGRAM_ARGS}
+```
 ## Failure Wrapper Types
+### Program Launcher
+- mpirun style: takes fiw options, then `--`, then the program to run and its arguments
+- Holds the program until the configured event arrives, then launches it as a child process; the program runs normally and the wrapper exits with its exit status, so `--crashpid` is not needed
+- The event cannot come from the launched program itself (it starts after the event); watch a group with an already-running workload or peer
+- If the event never arrives, nothing is launched and the wrapper exits without launching
+- heatdis sends its events to `127.0.0.1:8334` (hard-coded in the test app), so watching a heatdis workload needs `--port=8334`; the wrapper's default port 8821 receives nothing from it
+- Run with `crash_this_node`
 ### Nofail
 - Executes nothing, simply prints "Code should fail NOW!"
 - Used to test the fault injection timing and failure wrappers
