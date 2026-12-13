@@ -1,13 +1,12 @@
 /**
- * @file fiw.c
+ * @file fiw_config.c
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author Qwen4-35B-A3B-GGUF OpenCode Free
- * @brief Failure Injection Wrapper common implementation: launch
- *        argument parsing, the AEL/ALG injection wait loop, and the
- *        root permission condition check.
+ * @brief Failure Injection Wrapper launch argument parsing and
+ *        configuration lifecycle.
  * @version 0.1
- * @date Created: 2026-12-12
- * @modified Last Modified: 2026-12-12
+ * @date Created: 2026-12-13
+ * @modified Last Modified: 2026-12-13
  *
  * @copyright Copyright (c) 2026
  */
@@ -15,7 +14,6 @@
 #define FIW_INTERNAL
 #include "fiw/fiw.h"
 
-#include "alg/alg.h"
 #include "log.h"
 
 #include <errno.h>
@@ -23,17 +21,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-#include <unistd.h>
 
 #define FIW_DEFAULT_PORT 8821
 #define FIW_DEFAULT_TIMEOUT_MS (-1)
 #define FIW_DEFAULT_POLL_MS 100
-
-/* Exit code reported in the failure message when the injection fires;
- * the wrapper itself does not exit (the injected fault takes the node
- * down), so a generic failure code is used */
-#define FIW_FAILURE_EXIT_CODE 1
 
 static void _fiw_usage(void) {
     fprintf(stderr,
@@ -260,140 +251,4 @@ void fiw_config_destroy(fiw_config_t **ppConfig) {
     }
     free(pConfig);
     *ppConfig = NULL;
-}
-
-bool fiw_check_conditions(bool requires_sudo) {
-    if (requires_sudo && geteuid() != 0) {
-        log_error("Root permissions required to crash this node");
-        return false;
-    }
-    if (requires_sudo) {
-        log_warn("This program will crash the system when the event fires");
-    }
-    return true;
-}
-
-static int64_t _fiw_monotonic_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
-bool fiw_injection_wait(fiw_config_t *pConfig) {
-    if (!pConfig) {
-        log_error("NULL Parameter");
-        return false;
-    }
-
-    bool fired = false;
-    bool errored = false;
-
-    alg_hndl *pALG = alg_create_instance();
-    if (!pALG) {
-        return false;
-    }
-
-    ael_hndl *pAEL = ael_create_instance(eAEL_ORIGIN_FAIL, 0,
-                                         pConfig->group_id, 1,
-                                         pConfig->port, 1);
-    if (!pAEL) {
-        goto done;
-    }
-
-    /* All notifications are optional: with no target configured there is
-     * nowhere to send them (AEL rejects sends without recipients) */
-    if (pConfig->pAelTarget) {
-        eAEL_error rc = ael_add_recipient(pAEL, pConfig->pAelTarget);
-        if (rc != eAEL_OK) {
-            log_error("AEL Error: %d", (int) rc);
-            goto done;
-        }
-
-        rc = ael_send_connect(pAEL, "failure injection wrapper listening");
-        if (rc != eAEL_OK) {
-            log_error("AEL Error: %d", (int) rc);
-            goto done;
-        }
-    }
-
-    int64_t deadline;
-    if (pConfig->timeout_ms < 0) {
-        deadline = INT64_MAX;
-    } else {
-        int64_t now = _fiw_monotonic_ms();
-        deadline = (INT64_MAX - now < pConfig->timeout_ms)
-                       ? INT64_MAX
-                       : now + pConfig->timeout_ms;
-    }
-
-    for (;;) {
-        ssize_t processed = alg_process_all(pALG, pAEL);
-        if (processed < 0) {
-            log_error("ALG Error: %zd", processed);
-            errored = true;
-            break;
-        }
-
-        fired = pConfig->instant
-                    ? alg_completed_any(pALG, pConfig->origin,
-                                        pConfig->group_id, pConfig->event,
-                                        pConfig->payload_id)
-                    : alg_completed_all(pALG, pConfig->origin,
-                                        pConfig->group_id, pConfig->event,
-                                        pConfig->payload_id);
-        if (fired) {
-            break;
-        }
-
-        int64_t now = _fiw_monotonic_ms();
-        if (now >= deadline) {
-            break;
-        }
-
-        int64_t slice = deadline - now;
-        if (slice > pConfig->poll_ms) {
-            slice = pConfig->poll_ms;
-        }
-        if (slice > INT_MAX) {
-            slice = INT_MAX;
-        }
-
-        eAEL_error rc = ael_recv_wait(pAEL, (int) slice);
-        if (rc == eAEL_OK || rc == eAEL_ERR_TIMEOUT ||
-            rc == eAEL_ERR_INTR) {
-            continue;
-        }
-        log_error("AEL Error: %d", (int) rc);
-        errored = true;
-        break;
-    }
-
-    if (errored) {
-        goto done;
-    }
-
-    if (fired) {
-        log_info("Injection event met, failing now");
-        if (pConfig->pAelTarget) {
-            eAEL_error rc = ael_send_failure(
-                pAEL, FIW_FAILURE_EXIT_CODE, "failure injection fired", NULL);
-            if (rc != eAEL_OK) {
-                log_error("AEL Error: %d", (int) rc);
-            }
-        }
-    } else {
-        log_warn("Injection event not received before timeout");
-        if (pConfig->pAelTarget) {
-            eAEL_error rc =
-                ael_send_disconnect(pAEL, "failure injection wrapper giving up");
-            if (rc != eAEL_OK) {
-                log_error("AEL Error: %d", (int) rc);
-            }
-        }
-    }
-
-done:
-    ael_destroy_instance(&pAEL);
-    alg_destroy_instance(&pALG);
-    return fired;
 }

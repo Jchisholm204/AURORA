@@ -6,7 +6,8 @@
 set(FIW_LIB_TARG fiw)
 
 add_library(${FIW_LIB_TARG} STATIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/fiw.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/fiw/fiw.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/fiw/fiw_config.c
 )
 
 target_include_directories(${FIW_LIB_TARG} PUBLIC
@@ -22,23 +23,27 @@ target_link_libraries(${FIW_LIB_TARG} PUBLIC
     ${CMAKE_PROJECT_NAME}::aroc
 )
 
-# Only the nofail wrapper exists so far; future wrappers (sigstop, sysrq,
-# hwpoison, mce) are one add_executable each on the same library
-set(NOFAIL_TARG crash_this_node_nofail)
+# Wrappers that exist so far; future ones (sigstop, sysrq, hwpoison, mce)
+# are one entry each in this list
+set(FIW_WRAPPERS nofail sigfault)
 
-add_executable(${NOFAIL_TARG}
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/crash_this_node_nofail.c
-)
+foreach(short ${FIW_WRAPPERS})
+    set(targ crash_this_node_${short})
 
-target_compile_options(${NOFAIL_TARG} PRIVATE ${GENERIC_COMPILE_OPTIONS})
+    add_executable(${targ}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/crash_this_node_${short}.c
+    )
 
-target_link_libraries(${NOFAIL_TARG} PRIVATE ${FIW_LIB_TARG})
+    target_compile_options(${targ} PRIVATE ${GENERIC_COMPILE_OPTIONS})
 
-set_target_properties(${NOFAIL_TARG} PROPERTIES
-    INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}"
-)
+    target_link_libraries(${targ} PRIVATE ${FIW_LIB_TARG})
 
-install(TARGETS ${FIW_LIB_TARG} ${NOFAIL_TARG}
+    set_target_properties(${targ} PROPERTIES
+        INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}"
+    )
+endforeach()
+
+install(TARGETS ${FIW_LIB_TARG} crash_this_node_nofail crash_this_node_sigfault
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
