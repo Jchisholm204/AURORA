@@ -2,20 +2,21 @@
  * @file listener_csv.c
  * @author Connor Leung (https://github.com/connor-leung)
  * @author Claude Opus 5.5 (claude-opus-5-5) Claude Code
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief CSV sink for received AEL messages
  * @version 0.1
  * @date Created: 2026-11-06
- * @modified Last Modified: 2026-11-06
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
 
 #include "listener_csv.h"
 
+#include "listener_msg.h"
 #include "listener_names.h"
 #include "log.h"
 
-#include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -94,26 +95,59 @@ static int _csv_write_string(FILE *fp, const char *str, size_t max_len) {
     return fputc('"', fp) == EOF ? EOF : 0;
 }
 
-bool listener_csv_write(FILE *fp, const ael_message_t *pMsg) {
+bool listener_csv_write(FILE *fp, ael_message_t *pMsg) {
     if (!fp || !pMsg) {
         log_error("NULL Parameter");
         return false;
     }
 
+    eAEL_origin origin;
+    eAEL_event event;
+    uint64_t group_id;
+    uint64_t rank;
+    uint64_t timestamp_ns;
+    if (ael_message_unpack(pMsg, &origin, &event, &rank, &group_id,
+                           &timestamp_ns) != eAEL_OK) {
+        log_error("CSV: cannot unpack message");
+        return false;
+    }
+
+    int64_t id_version = 0;
+    uint64_t size = 0;
+    const char *name = "";
+    if (listener_msg_payload(pMsg, &id_version, &size, &name) != eAEL_OK) {
+        log_error("CSV: cannot unpack payload");
+        return false;
+    }
+
+    /* Source endpoint of the datagram; the IP string lives inside the
+       connection, so copy it before destroying */
+    char ip[AOC_IP_LEN] = "0.0.0.0";
+    uint16_t port = 0;
+    const aoc_connection_t *pSource = NULL;
+    if (ael_message_unpack_origin(pMsg, &pSource) != eAEL_OK) {
+        log_error("CSV: cannot unpack origin");
+        return false;
+    }
+    const char *ip_str = aoc_connection_get_ip(pSource);
+    if (ip_str) {
+        (void) snprintf(ip, sizeof(ip), "%s", ip_str);
+    }
+    port = aoc_connection_get_port(pSource);
+    aoc_connection_destroy(&pSource);
+
     char ts[32];
-    char ip[INET_ADDRSTRLEN];
-    (void) listener_format_time(pMsg->timestamp_ns, ts, sizeof(ts));
-    (void) listener_format_ip(pMsg->from_ip, ip, sizeof(ip));
+    (void) listener_format_time(timestamp_ns, ts, sizeof(ts));
 
     int status =
         fprintf(fp, "%s,%s,%" PRIu64 ",%" PRIu64 ",%s,%" PRId64 ",%" PRIu64 ",",
-                listener_origin_name(pMsg->origin),
-                listener_event_name(pMsg->event), pMsg->group_id, pMsg->rank,
-                ts, pMsg->payload.id_version, pMsg->payload.size);
+                listener_origin_name(origin), listener_event_name(event),
+                group_id, rank, ts, id_version, size);
     if (status < 0 ||
-        _csv_write_string(fp, pMsg->payload.name, AEL_NAME_LEN) == EOF ||
-        fprintf(fp, ",%s,%u,", ip, (unsigned) pMsg->from_port) < 0 ||
-        _csv_write_string(fp, pMsg->event_message, AEL_EVENT_MSG_LEN) == EOF ||
+        _csv_write_string(fp, name, AEL_NAME_LEN) == EOF ||
+        fprintf(fp, ",%s,%u,", ip, (unsigned) port) < 0 ||
+        _csv_write_string(fp, ael_message_unpack_string(pMsg),
+                          AEL_EVENT_MSG_LEN) == EOF ||
         fputc('\n', fp) == EOF || fflush(fp) != 0) {
         log_error("Failed to write CSV row: %s", strerror(errno));
         return false;
@@ -140,15 +174,5 @@ char *listener_format_time(uint64_t timestamp_ns, char *buf, size_t len) {
         return buf;
     }
     (void) snprintf(buf + n, len - n, ".%03uZ", ms);
-    return buf;
-}
-
-char *listener_format_ip(uint32_t ip, char *buf, size_t len) {
-    assert(buf != NULL);
-
-    struct in_addr addr = {.s_addr = htonl(ip)};
-    if (!inet_ntop(AF_INET, &addr, buf, (socklen_t) len)) {
-        (void) snprintf(buf, len, "0x%08x", ip);
-    }
     return buf;
 }

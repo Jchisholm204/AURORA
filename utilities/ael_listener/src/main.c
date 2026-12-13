@@ -2,10 +2,11 @@
  * @file main.c
  * @author Connor Leung (https://github.com/connor-leung)
  * @author Claude Opus 5.5 (claude-opus-5-5) Claude Code
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief AEL aggregate listener: logs AEL events to stdout and a CSV
  * @version 0.2
  * @date Created: 2026-11-03
- * @modified Last Modified: 2026-11-06
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  *
@@ -15,12 +16,13 @@
 #include "main.h"
 
 #include "ael/ael.h"
+#include "aoc/aoc_connection.h"
 #include "listener_csv.h"
 #include "listener_group.h"
+#include "listener_msg.h"
 #include "listener_names.h"
 #include "log.h"
 
-#include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -123,7 +125,7 @@ static bool _rank_visible(eLISTENER_level level, eAEL_event event) {
 }
 
 static void _log_group(const listener_groups_t *pGroups,
-                       const ael_message_t *pMsg, eLISTENER_group state) {
+                       ael_message_t *pMsg, eLISTENER_group state) {
     assert(pGroups != NULL);
     assert(pMsg != NULL);
     if ((state & eLISTENER_GROUP_DUPLICATE) ||
@@ -131,16 +133,28 @@ static void _log_group(const listener_groups_t *pGroups,
         return;
     }
 
+    eAEL_origin origin;
+    eAEL_event event;
+    uint64_t rank;
+    uint64_t group_id;
+    uint64_t timestamp_ns;
+    if (ael_message_unpack(pMsg, &origin, &event, &rank, &group_id,
+                           &timestamp_ns) != eAEL_OK) {
+        log_error("listener: cannot unpack message");
+        return;
+    }
+
+    int64_t id_version = 0;
+    (void) listener_msg_payload(pMsg, &id_version, NULL, NULL);
+
     char id[32] = "";
     if (state & eLISTENER_GROUP_KEYED) {
-        (void) snprintf(id, sizeof(id), " id=%" PRId64,
-                        pMsg->payload.id_version);
+        (void) snprintf(id, sizeof(id), " id=%" PRId64, id_version);
     }
     size_t done =
-        listener_groups_get_ranks_done(pGroups, pMsg->origin, pMsg->group_id,
-                                       pMsg->event, pMsg->payload.id_version);
-    uint64_t group_size =
-        listener_groups_get_size(pGroups, pMsg->origin, pMsg->group_id);
+        listener_groups_get_ranks_done(pGroups, origin, group_id, event,
+                                       id_version);
+    uint64_t group_size = listener_groups_get_size(pGroups, origin, group_id);
     char size[24] = "?";
     if (group_size > 0) {
         (void) snprintf(size, sizeof(size), "%" PRIu64, group_size);
@@ -148,9 +162,8 @@ static void _log_group(const listener_groups_t *pGroups,
 
     const char *phase = (state & eLISTENER_GROUP_LAST) ? "complete" : "first";
     log_info("[group %s:%" PRIu64 "] %s%s %s (%zu/%s) rank=%" PRIu64,
-             listener_origin_name(pMsg->origin), pMsg->group_id,
-             listener_event_name(pMsg->event), id, phase, done, size,
-             pMsg->rank);
+             listener_origin_name(origin), group_id,
+             listener_event_name(event), id, phase, done, size, rank);
 }
 
 /**
@@ -185,23 +198,57 @@ static void _escape(char *dst, size_t dst_len, const char *src,
     dst[o] = '\0';
 }
 
-static void _log_rank(const ael_message_t *pMsg) {
+static void _log_rank(ael_message_t *pMsg) {
     assert(pMsg != NULL);
+
+    eAEL_origin origin;
+    eAEL_event event;
+    uint64_t rank;
+    uint64_t group_id;
+    uint64_t timestamp_ns;
+    if (ael_message_unpack(pMsg, &origin, &event, &rank, &group_id,
+                           &timestamp_ns) != eAEL_OK) {
+        log_error("listener: cannot unpack message");
+        return;
+    }
+
+    int64_t id_version = 0;
+    uint64_t size = 0;
+    const char *name = "";
+    if (listener_msg_payload(pMsg, &id_version, &size, &name) != eAEL_OK) {
+        log_error("listener: cannot unpack payload");
+        return;
+    }
+
+    /* Source endpoint of the datagram; the IP string lives inside the
+       connection, so copy it before destroying */
+    char ip[AOC_IP_LEN] = "0.0.0.0";
+    uint16_t port = 0;
+    const aoc_connection_t *pSource = NULL;
+    if (ael_message_unpack_origin(pMsg, &pSource) != eAEL_OK) {
+        log_error("listener: cannot unpack origin");
+        return;
+    }
+    const char *ip_str = aoc_connection_get_ip(pSource);
+    if (ip_str) {
+        (void) snprintf(ip, sizeof(ip), "%s", ip_str);
+    }
+    port = aoc_connection_get_port(pSource);
+    aoc_connection_destroy(&pSource);
+
     char ts[32];
-    char ip[INET_ADDRSTRLEN];
-    char name[4 * AEL_NAME_LEN + 1];
-    char text[4 * AEL_EVENT_MSG_LEN + 1];
-    (void) listener_format_time(pMsg->timestamp_ns, ts, sizeof(ts));
-    (void) listener_format_ip(pMsg->from_ip, ip, sizeof(ip));
-    _escape(name, sizeof(name), pMsg->payload.name, AEL_NAME_LEN);
-    _escape(text, sizeof(text), pMsg->event_message, AEL_EVENT_MSG_LEN);
+    char name_buf[4 * AEL_NAME_LEN + 1];
+    char text_buf[4 * AEL_EVENT_MSG_LEN + 1];
+    const char *event_message = ael_message_unpack_string(pMsg);
+    (void) listener_format_time(timestamp_ns, ts, sizeof(ts));
+    _escape(name_buf, sizeof(name_buf), name, strlen(name));
+    _escape(text_buf, sizeof(text_buf), event_message, strlen(event_message));
 
     log_info("[rank %s:%" PRIu64 ":%" PRIu64 "] %s id_version=%" PRId64
              " size=%" PRIu64 " name=\"%s\" msg=\"%s\" from=%s:%u ts=%s",
-             listener_origin_name(pMsg->origin), pMsg->group_id, pMsg->rank,
-             listener_event_name(pMsg->event), pMsg->payload.id_version,
-             pMsg->payload.size, name, text, ip, (unsigned) pMsg->from_port,
-             ts);
+             listener_origin_name(origin), group_id, rank,
+             listener_event_name(event), id_version, size, name_buf, text_buf,
+             ip, (unsigned) port, ts);
 }
 
 int main(int argc, char *argv[]) {
@@ -249,8 +296,8 @@ int main(int argc, char *argv[]) {
         goto cleanup;
     }
 
-    /* Receive-only handle: no origin, rank, group, or recipients */
-    pAEL = ael_create_instance(eAEL_N_ORIGIN, 0, 0, 0, port, 0);
+    /* Receive-only handle: SKED origin, no rank, group, or recipients */
+    pAEL = ael_create_instance(eAEL_ORIGIN_SKED, 0, 0, 0, port, 0);
     if (!pAEL) {
         goto cleanup;
     }
@@ -261,7 +308,10 @@ int main(int argc, char *argv[]) {
 
     while (!g_stop) {
         ael_message_t msg;
-        eAEL_error status = ael_recv_message(pAEL, &msg, -1);
+        eAEL_error status = ael_recv_wait(pAEL, -1);
+        if (status == eAEL_OK) {
+            status = ael_recv_message(pAEL, &msg);
+        }
 
         if (status != eAEL_OK) {
             if (status & eAEL_ERR_FATAL) {
@@ -276,6 +326,14 @@ int main(int argc, char *argv[]) {
         }
         stats.received++;
 
+        /* Event code for the visibility filters; recv already validated it */
+        eAEL_event event;
+        if (ael_message_unpack(&msg, NULL, &event, NULL, NULL, NULL) !=
+            eAEL_OK) {
+            stats.discarded++;
+            continue;
+        }
+
         if (csv) {
             if (!listener_csv_write(csv, &msg)) {
                 goto cleanup;
@@ -284,14 +342,18 @@ int main(int argc, char *argv[]) {
         }
 
         eLISTENER_group group = listener_groups_record(pGroups, &msg);
+        if (group & eLISTENER_GROUP_ERR_MSG) {
+            stats.discarded++;
+            continue;
+        }
         if (group & LISTENER_GROUP_ERR_MASK) {
             log_error("Group Error: %d", (int) group);
             goto cleanup;
         }
-        if (_rank_visible(level, msg.event)) {
+        if (_rank_visible(level, event)) {
             _log_rank(&msg);
         }
-        if (_group_visible(level, msg.event)) {
+        if (_group_visible(level, event)) {
             _log_group(pGroups, &msg, group);
         }
     }

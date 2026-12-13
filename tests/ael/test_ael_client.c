@@ -3,6 +3,7 @@
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author DeepSeek-V4.1-Flash OpenCode Free
  * @author qwen 3.5 9b
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief AEL UDP client example.
  *
  * Sends every AEL event through the public send helpers. Packet construction,
@@ -12,7 +13,7 @@
  *
  * @version 0.1
  * @date Created: 2026-10-25
- * @modified Last Modified: 2026-10-28
+ * @modified Last Modified: 2026-12-11
  *
  * @copyright Copyright (c) 2026
  */
@@ -49,7 +50,16 @@ int main(int argc, char **argv) {
     }
 
     /* Add the server as a recipient peer */
-    eAEL_error status = ael_add_recipient(pHndl, tp->server_ip, PORT);
+    const aoc_connection_t *pConn =
+        aoc_connection_create_ip((char *) tp->server_ip, PORT);
+    if (!pConn) {
+        log_error("Failed to create recipient connection");
+        ael_destroy_instance(&pHndl);
+        free(tp);
+        return 1;
+    }
+    eAEL_error status = ael_add_recipient(pHndl, pConn);
+    aoc_connection_destroy(&pConn);
     if (status != eAEL_OK) {
         log_error("Failed to add recipient: eAEL_error=%d", (int) status);
         ael_destroy_instance(&pHndl);

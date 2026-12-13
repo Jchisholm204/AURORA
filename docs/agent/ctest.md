@@ -8,7 +8,7 @@ rules every new test must follow. For building, see
 
 | Path | Contents |
 |---|---|
-| `ctests/` | Correctness suites registered with CTest (currently `afv/` and `aoc/`); `cpputest_main.cpp` + `cpputest_discover.cmake` are shared by all suites |
+| `ctests/` | Correctness suites registered with CTest (currently `afv/`, `aoc/`, and `ael/`); `cpputest_main.cpp` + `cpputest_discover.cmake` are shared by all suites |
 | `tests/` | Runtime and benchmark suites (heatdis, block_test, ael, ...) — compiled with `BUILD_TESTING`, not run by CTest |
 | `scripts/` | Cluster/runtime test drivers (zsh) — heavy benchmarks live here, not in CTest |
 

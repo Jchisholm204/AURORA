@@ -3,16 +3,19 @@
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author DeepSeek-V4.1-Flash OpenCode Free
  * @author qwen 3.5 9b
- * @brief AEL packet layout and private construction helpers.
- * @version 0.1
+ * @author Qwen4-35B-A3B OpenCode Free
+ * @brief AEL packet layout, shared enums, and private construction helpers.
+ * @version 0.2
  * @date Created: 2026-10-26
- * @modified Last Modified: 2026-10-28
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
 
 #ifndef _AEL_PACKET_H_
 #define _AEL_PACKET_H_
+
+#include "ael_error.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -36,16 +39,26 @@ __extension__ enum aurora_external_logger_event_e : uint16_t {
 
 __extension__ enum aurora_external_logger_origin_e : uint16_t {
     eAEL_ORIGIN_ARE,
-    eAEL_ORIGIN_MPI,
+    eAEL_ORIGIN_AUL,
     eAEL_ORIGIN_SMARTNIC,
     eAEL_ORIGIN_HOST,
+    eAEL_ORIGIN_PMI,
+    eAEL_ORIGIN_SKED,
+    eAEL_ORIGIN_FAIL,
     eAEL_N_ORIGIN
 };
 
 struct aurora_external_logger_payload {
-    int64_t id_version;
-    uint64_t size;
-    char name[AEL_NAME_LEN];
+    union {
+#ifdef AEL_INTERNAL
+        struct {
+            int64_t id_version;
+            uint64_t size;
+            char name[AEL_NAME_LEN];
+        };
+#endif
+        char __reserved[2 * sizeof(uint64_t) + AEL_NAME_LEN];
+    };
 };
 
 typedef enum aurora_external_logger_event_e eAEL_event;
@@ -73,6 +86,13 @@ struct aurora_external_logger_packet {
 
 typedef struct aurora_external_logger_packet ael_packet_t;
 
+_Static_assert(offsetof(ael_packet_t, group_id) == 8,
+               "unexpected group_id offset");
+_Static_assert(offsetof(ael_packet_t, timestamp) == 16,
+               "unexpected timestamp offset");
+_Static_assert(offsetof(ael_packet_t, event) == 24, "unexpected event offset");
+_Static_assert(offsetof(ael_packet_t, origin) == 26,
+               "unexpected origin offset");
 _Static_assert(offsetof(ael_packet_t, crc) == 28, "unexpected crc offset");
 _Static_assert(offsetof(ael_packet_t, payload) == 32,
                "unexpected payload offset");
