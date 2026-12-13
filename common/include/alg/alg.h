@@ -61,7 +61,6 @@
 
 #ifdef ALG_INTERNAL
 
-
 /* One sender of a group event. The rank alone is not unique (every ARE
  * instance reports rank 0), so the sending endpoint is part of the identity */
 struct alg_member {
@@ -251,9 +250,9 @@ struct alg_tracker *_alg_lookup_tracker(const struct alg_group *pGroup,
 bool _alg_has_member(const struct alg_tracker *pTracker, uint64_t rank,
                      uint32_t ip, uint16_t port);
 eAEL_error _alg_process(alg_hndl *pHndl, eAEL_origin origin, uint64_t rank,
-                        uint64_t group_id, eAEL_event event,
-                        int64_t payload_id, uint64_t group_size,
-                        uint32_t src_ip, uint16_t src_port);
+                        uint64_t group_id, eAEL_event event, int64_t payload_id,
+                        uint64_t group_size, uint32_t src_ip,
+                        uint16_t src_port);
 
 #endif /* ALG_INTERNAL */
 

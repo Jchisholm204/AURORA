@@ -15,7 +15,6 @@
 
 #define ALG_INTERNAL
 #include "alg/alg.h"
-
 #include "log.h"
 
 #include <assert.h>
@@ -181,8 +180,7 @@ static bool _alg_starts_new_run(const struct alg_group *pGroup,
     if (_alg_has_member(pConnect, rank, ip, port)) {
         return false;
     }
-    if (pConnect && pGroup->size > 0 &&
-        pConnect->n_members >= pGroup->size) {
+    if (pConnect && pGroup->size > 0 && pConnect->n_members >= pGroup->size) {
         return true;
     }
 
@@ -215,9 +213,9 @@ static void _alg_reset_group(struct alg_group *pGroup) {
  *        alg_process_msg and alg_process_all
  */
 eAEL_error _alg_process(alg_hndl *pHndl, eAEL_origin origin, uint64_t rank,
-                        uint64_t group_id, eAEL_event event,
-                        int64_t payload_id, uint64_t group_size,
-                        uint32_t src_ip, uint16_t src_port) {
+                        uint64_t group_id, eAEL_event event, int64_t payload_id,
+                        uint64_t group_size, uint32_t src_ip,
+                        uint16_t src_port) {
     assert(pHndl != NULL);
 
     struct alg_group *pGroup = _alg_find_group(pHndl, origin, group_id);
@@ -232,13 +230,11 @@ eAEL_error _alg_process(alg_hndl *pHndl, eAEL_origin origin, uint64_t rank,
     }
 
     /* Connect and failure payloads carry the group size; 0 is a sender fault */
-    if (event == eAEL_EVENT_CLI_CONNECT ||
-        event == eAEL_EVENT_CLI_FAILURE) {
+    if (event == eAEL_EVENT_CLI_CONNECT || event == eAEL_EVENT_CLI_FAILURE) {
         if (group_size == 0) {
             log_warn("Group origin %d id %" PRIu64 " event %d with size 0 "
                      "(rank %" PRIu64 ")",
-                     (int) pGroup->origin, pGroup->group_id, (int) event,
-                     rank);
+                     (int) pGroup->origin, pGroup->group_id, (int) event, rank);
         } else if (group_size != pGroup->size) {
             if (pGroup->size != 0) {
                 log_warn("Group origin %d id %" PRIu64 " size changed %" PRIu64

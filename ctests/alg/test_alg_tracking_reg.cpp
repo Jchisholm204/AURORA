@@ -20,7 +20,7 @@
 
 // No group state: plain group declaration (TEST() inherits from it), no
 // setup/teardown wrappers.
-TEST_GROUP(tracking) {};
+TEST_GROUP(tracking){};
 
 TEST_C_WRAPPER(tracking, create_destroy)
 TEST_C_WRAPPER(tracking, connect_basic)

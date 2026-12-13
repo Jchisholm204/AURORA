@@ -4,8 +4,9 @@
  * @author DeepSeek-V4.1-Flash OpenCode Free
  * @author qwen 3.5 9b
  * @author Qwen4-35B-A3B OpenCode Free
+ * @author Qwen4-35B-A3B-GGUF OpenCode Free
  * @brief AURORA External Logger endpoint implementation.
- * @version 0.1
+ * @version 0.2
  * @date Created: 2026-10-26
  * @modified Last Modified: 2026-12-12
  *
@@ -21,6 +22,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -31,6 +33,13 @@ ael_hndl *ael_create_instance(eAEL_origin origin, uint64_t rank,
                               uint16_t local_port, size_t max_recipients) {
     if ((unsigned) origin >= (unsigned) eAEL_N_ORIGIN) {
         log_error("AEL: invalid origin code %d", (int) origin);
+        return NULL;
+    }
+    /* Reject a count whose peer calloc would overflow count*size: the
+     * overflow is an ASan abort, and only glibc luck makes plain calloc
+     * return NULL for it */
+    if (max_recipients > SIZE_MAX / sizeof(struct sockaddr_in)) {
+        log_error("AEL: max_recipients %zu too large", max_recipients);
         return NULL;
     }
 

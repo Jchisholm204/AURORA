@@ -21,7 +21,6 @@
 #include "aoc/aoc_connection.h"
 
 #include <CppUTest/TestHarness_c.h>
-
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <string.h>
@@ -82,8 +81,7 @@ static ael_hndl *loopback_sender(uint64_t rank, uint64_t group_id,
 // checkpoint. A single process_all drains all three datagrams; the group
 // size is learned from the connects, the connect run completes at 2/2, and
 // the second drain finds nothing pending.
-TEST_C(loopback, udp_roundtrip)
-{
+TEST_C(loopback, udp_roundtrip) {
     uint16_t port = random_udp_port();
     CHECK_C(port != 0);
     if (port == 0) {
@@ -105,9 +103,9 @@ TEST_C(loopback, udp_roundtrip)
 
     CHECK_EQUAL_C_INT(eAEL_OK, ael_send_connect(tx1, NULL));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_send_connect(tx2, NULL));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_send_checkpoint(tx1,
-                                                   eAEL_EVENT_CHECKPOINT_START,
-                                                   1, 1, "ck", NULL));
+    CHECK_EQUAL_C_INT(eAEL_OK,
+                      ael_send_checkpoint(tx1, eAEL_EVENT_CHECKPOINT_START, 1,
+                                          1, "ck", NULL));
 
     alg_hndl *alg = alg_create_instance();
     CHECK_C(alg != NULL);
@@ -115,12 +113,11 @@ TEST_C(loopback, udp_roundtrip)
         CHECK_EQUAL_C_LONG(3, alg_process_all(alg, rx));
         CHECK_EQUAL_C_ULONG(2, alg_group_size(alg, eAEL_ORIGIN_AUL, 5));
         CHECK_EQUAL_C_ULONG(2, alg_completed(alg, eAEL_ORIGIN_AUL, 5,
-                                              eAEL_EVENT_CLI_CONNECT, 0));
+                                             eAEL_EVENT_CLI_CONNECT, 0));
         CHECK_C(alg_completed_all(alg, eAEL_ORIGIN_AUL, 5,
                                   eAEL_EVENT_CLI_CONNECT, 0));
         CHECK_EQUAL_C_ULONG(1, alg_completed(alg, eAEL_ORIGIN_AUL, 5,
-                                              eAEL_EVENT_CHECKPOINT_START,
-                                              1));
+                                             eAEL_EVENT_CHECKPOINT_START, 1));
 
         // Socket drained: nothing pending
         CHECK_EQUAL_C_LONG(0, alg_process_all(alg, rx));
@@ -137,8 +134,7 @@ TEST_C(loopback, udp_roundtrip)
 // must be rejected by AEL and skipped by alg_process_all without creating
 // groups or corrupting tracking; a valid connect after the garbage is still
 // processed and counted.
-TEST_C(loopback, garbage_datagrams)
-{
+TEST_C(loopback, garbage_datagrams) {
     uint16_t port = random_udp_port();
     CHECK_C(port != 0);
     if (port == 0) {
@@ -167,20 +163,20 @@ TEST_C(loopback, garbage_datagrams)
     dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     char tiny[] = "junk";
-    CHECK_C(sendto(fd, tiny, sizeof(tiny), 0,
-                   (struct sockaddr *) &dst, sizeof(dst)) > 0);
+    CHECK_C(sendto(fd, tiny, sizeof(tiny), 0, (struct sockaddr *) &dst,
+                   sizeof(dst)) > 0);
     char garbage[512];
     for (size_t i = 0; i < sizeof(garbage); i++) {
         garbage[i] = (char) (i * 7 + 1);
     }
-    CHECK_C(sendto(fd, garbage, sizeof(garbage), 0,
-                   (struct sockaddr *) &dst, sizeof(dst)) > 0);
+    CHECK_C(sendto(fd, garbage, sizeof(garbage), 0, (struct sockaddr *) &dst,
+                   sizeof(dst)) > 0);
     static char huge[65500]; // UDP maximum datagram payload
     for (size_t i = 0; i < sizeof(huge); i++) {
         huge[i] = (char) (i * 31 + 5);
     }
-    CHECK_C(sendto(fd, huge, sizeof(huge), 0,
-                   (struct sockaddr *) &dst, sizeof(dst)) > 0);
+    CHECK_C(sendto(fd, huge, sizeof(huge), 0, (struct sockaddr *) &dst,
+                   sizeof(dst)) > 0);
     close(fd);
 
     // A valid connect after the garbage must still be tracked
@@ -197,7 +193,7 @@ TEST_C(loopback, garbage_datagrams)
         CHECK_EQUAL_C_LONG(1, alg_process_all(alg, rx));
         CHECK_EQUAL_C_ULONG(1, alg_n_groups(alg));
         CHECK_EQUAL_C_ULONG(1, alg_completed(alg, eAEL_ORIGIN_AUL, 42,
-                                              eAEL_EVENT_CLI_CONNECT, 0));
+                                             eAEL_EVENT_CLI_CONNECT, 0));
         CHECK_C(alg_completed_all(alg, eAEL_ORIGIN_AUL, 42,
                                   eAEL_EVENT_CLI_CONNECT, 0));
 
@@ -211,9 +207,10 @@ TEST_C(loopback, garbage_datagrams)
 // Limit testing of the member array: a flood of distinct members far past
 // the array's initial capacity grows it without breaking the counters, and
 // a re-send flood is deduplicated (counts never advance twice for a member).
-TEST_C(loopback, member_flood)
-{
-    enum { N_MEMBERS = 128 };
+TEST_C(loopback, member_flood) {
+    enum {
+        N_MEMBERS = 128
+    };
     uint16_t port = random_udp_port();
     CHECK_C(port != 0);
     if (port == 0) {
@@ -244,9 +241,9 @@ TEST_C(loopback, member_flood)
     CHECK_C(alg != NULL);
     if (alg) {
         CHECK_EQUAL_C_LONG(N_MEMBERS, alg_process_all(alg, rx));
-        CHECK_EQUAL_C_ULONG(N_MEMBERS, alg_completed(alg, eAEL_ORIGIN_AUL, 9,
-                                                      eAEL_EVENT_CLI_CONNECT,
-                                                      0));
+        CHECK_EQUAL_C_ULONG(N_MEMBERS,
+                            alg_completed(alg, eAEL_ORIGIN_AUL, 9,
+                                          eAEL_EVENT_CLI_CONNECT, 0));
         CHECK_C(alg_completed_all(alg, eAEL_ORIGIN_AUL, 9,
                                   eAEL_EVENT_CLI_CONNECT, 0));
 
@@ -256,9 +253,9 @@ TEST_C(loopback, member_flood)
             CHECK_EQUAL_C_INT(eAEL_OK, ael_send_connect(tx[i], NULL));
         }
         CHECK_EQUAL_C_LONG(N_MEMBERS, alg_process_all(alg, rx));
-        CHECK_EQUAL_C_ULONG(N_MEMBERS, alg_completed(alg, eAEL_ORIGIN_AUL, 9,
-                                                      eAEL_EVENT_CLI_CONNECT,
-                                                      0));
+        CHECK_EQUAL_C_ULONG(N_MEMBERS,
+                            alg_completed(alg, eAEL_ORIGIN_AUL, 9,
+                                          eAEL_EVENT_CLI_CONNECT, 0));
 
         alg_destroy_instance(&alg);
     }
@@ -272,9 +269,10 @@ TEST_C(loopback, member_flood)
 // Limit testing of the group array: a flood of distinct group ids grows the
 // group array without breaking lookups; every group still learns its size
 // and tracks its member, and a second drain finds nothing pending.
-TEST_C(loopback, group_flood)
-{
-    enum { N_GROUPS = 100 };
+TEST_C(loopback, group_flood) {
+    enum {
+        N_GROUPS = 100
+    };
     uint16_t port = random_udp_port();
     CHECK_C(port != 0);
     if (port == 0) {
@@ -308,7 +306,7 @@ TEST_C(loopback, group_flood)
         CHECK_EQUAL_C_ULONG(N_GROUPS, alg_n_groups(alg));
         CHECK_EQUAL_C_ULONG(1, alg_group_size(alg, eAEL_ORIGIN_AUL, 1050));
         CHECK_EQUAL_C_ULONG(1, alg_completed(alg, eAEL_ORIGIN_AUL, 1050,
-                                              eAEL_EVENT_CLI_CONNECT, 0));
+                                             eAEL_EVENT_CLI_CONNECT, 0));
         CHECK_EQUAL_C_LONG(0, alg_process_all(alg, rx));
 
         alg_destroy_instance(&alg);

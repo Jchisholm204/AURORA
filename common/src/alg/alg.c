@@ -32,9 +32,8 @@
  * Returns false when there is no key to resolve to (negative payload_id but
  * the event has never been seen).
  */
-static bool _alg_resolve_key(const struct alg_group *pGroup,
-                             eAEL_event event, int64_t payload_id,
-                             int64_t *pKey) {
+static bool _alg_resolve_key(const struct alg_group *pGroup, eAEL_event event,
+                             int64_t payload_id, int64_t *pKey) {
     assert(pGroup != NULL);
     assert(pKey != NULL);
 
@@ -75,7 +74,8 @@ static size_t _alg_count_members(const struct alg_group *pGroup,
     if (!_alg_resolve_key(pGroup, event, payload_id, &key)) {
         return 0;
     }
-    const struct alg_tracker *pTracker = _alg_lookup_tracker(pGroup, event, key);
+    const struct alg_tracker *pTracker =
+        _alg_lookup_tracker(pGroup, event, key);
     return pTracker ? pTracker->n_members : 0;
 }
 
@@ -189,7 +189,7 @@ bool alg_has_member(alg_hndl *pHndl, eAEL_origin origin, uint64_t group_id,
 ssize_t alg_process_all(alg_hndl *pHndl, ael_hndl *pAEL) {
     if (!pHndl || !pAEL) {
         log_error("NULL Parameter");
-        return (ssize_t)(-eAEL_ERR_NULL);
+        return (ssize_t) (-eAEL_ERR_NULL);
     }
 
     size_t count = 0;
@@ -212,8 +212,8 @@ ssize_t alg_process_all(alg_hndl *pHndl, ael_hndl *pAEL) {
         if (status == eAEL_ERR_INTR) {
             continue;
         }
-        if (status & (eAEL_ERR_SIZE | eAEL_ERR_CRC | eAEL_ERR_EVENT |
-                      eAEL_ERR_ORIGIN)) {
+        if (status &
+            (eAEL_ERR_SIZE | eAEL_ERR_CRC | eAEL_ERR_EVENT | eAEL_ERR_ORIGIN)) {
             continue;
         }
         log_error("AEL Error: %d", (int) status);
@@ -231,8 +231,8 @@ eAEL_error alg_process_msg(alg_hndl *pHndl, ael_message_t *pMessage) {
     eAEL_event event;
     uint64_t rank;
     uint64_t group_id;
-    if (ael_message_unpack(pMessage, &origin, &event, &rank, &group_id,
-                           NULL) != eAEL_OK) {
+    if (ael_message_unpack(pMessage, &origin, &event, &rank, &group_id, NULL) !=
+        eAEL_OK) {
         return eAEL_ERR_NULL;
     }
 
@@ -256,8 +256,8 @@ eAEL_error alg_process_msg(alg_hndl *pHndl, ael_message_t *pMessage) {
     case eAEL_EVENT_CHECKPOINT_END:
     case eAEL_EVENT_RESTORE_START:
     case eAEL_EVENT_RESTORE_END:
-        (void) ael_message_unpack_checkpoint(pMessage, NULL, &payload_id,
-                                             NULL, NULL);
+        (void) ael_message_unpack_checkpoint(pMessage, NULL, &payload_id, NULL,
+                                             NULL);
         break;
     case eAEL_EVENT_REGION_ADD:
     case eAEL_EVENT_REGION_REMOVE:

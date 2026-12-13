@@ -20,7 +20,7 @@
 
 // No group state: plain group declaration (TEST() inherits from it), no
 // setup/teardown wrappers.
-TEST_GROUP(loopback) {};
+TEST_GROUP(loopback){};
 
 TEST_C_WRAPPER(loopback, udp_roundtrip)
 TEST_C_WRAPPER(loopback, garbage_datagrams)

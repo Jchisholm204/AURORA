@@ -144,8 +144,8 @@ static void _log_group(alg_hndl *pHndl, ael_message_t *pMsg, bool duplicate,
     eAEL_event event;
     uint64_t rank;
     uint64_t group_id;
-    if (ael_message_unpack(pMsg, &origin, &event, &rank, &group_id,
-                           NULL) != eAEL_OK) {
+    if (ael_message_unpack(pMsg, &origin, &event, &rank, &group_id, NULL) !=
+        eAEL_OK) {
         log_error("listener: cannot unpack message");
         return;
     }
@@ -177,8 +177,8 @@ static void _log_group(alg_hndl *pHndl, ael_message_t *pMsg, bool duplicate,
     }
 
     log_info("[group %s:%" PRIu64 "] %s%s %s (%zu/%s) rank=%" PRIu64,
-             listener_origin_name(origin), group_id,
-             listener_event_name(event), id, phase, done, size, rank);
+             listener_origin_name(origin), group_id, listener_event_name(event),
+             id, phase, done, size, rank);
 }
 
 /**
@@ -347,8 +347,8 @@ int main(int argc, char *argv[]) {
         eAEL_event event;
         uint64_t rank;
         uint64_t group_id;
-        if (ael_message_unpack(&msg, &origin, &event, &rank, &group_id,
-                               NULL) != eAEL_OK) {
+        if (ael_message_unpack(&msg, &origin, &event, &rank, &group_id, NULL) !=
+            eAEL_OK) {
             stats.discarded++;
             continue;
         }
