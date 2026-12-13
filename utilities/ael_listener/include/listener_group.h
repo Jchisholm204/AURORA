@@ -3,10 +3,11 @@
  * @author Connor Leung (https://github.com/connor-leung)
  * @author Claude Opus 5.5 (claude-opus-5-5) Claude Code
  * @author Claude Fable 5.2 (claude-fable-5-2) Claude Code
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief Group level aggregation of per-rank AEL events
  * @version 0.4
  * @date Created: 2026-11-06
- * @modified Last Modified: 2026-11-12
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  *
@@ -62,13 +63,17 @@ enum listener_group_e {
     eLISTENER_GROUP_ERR_NULL = BIT(4),
     /* Error: allocation failed; the table is unchanged for this message */
     eLISTENER_GROUP_ERR_ALLOC = BIT(5),
+    /* Error: the received message could not be unpacked; the table is
+       unchanged for this message */
+    eLISTENER_GROUP_ERR_MSG = BIT(6),
 };
 
 typedef enum listener_group_e eLISTENER_group;
 
 /* Any error flag set */
 #define LISTENER_GROUP_ERR_MASK                                                \
-    (eLISTENER_GROUP_ERR_NULL | eLISTENER_GROUP_ERR_ALLOC)
+    (eLISTENER_GROUP_ERR_NULL | eLISTENER_GROUP_ERR_ALLOC |                    \
+     eLISTENER_GROUP_ERR_MSG)
 
 /**
  * @brief Allocate an empty group table
@@ -91,7 +96,7 @@ extern void listener_groups_destroy(listener_groups_t **ppGroups);
  *         eLISTENER_GROUP_OK), or error flags (LISTENER_GROUP_ERR_MASK)
  */
 extern eLISTENER_group listener_groups_record(listener_groups_t *pGroups,
-                                              const ael_message_t *pMsg);
+                                              ael_message_t *pMsg);
 
 /**
  * @brief Group size from the group's connect/failure payloads
