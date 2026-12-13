@@ -151,6 +151,7 @@ endif()
 if(BUILD_UTILITIES)
     # Loop in the utilities
     add_subdirectory(utilities/ael_listener)
+    add_subdirectory(utilities/fiw)
 endif()
 
 # Install

@@ -29,3 +29,7 @@ add_subdirectory(afv)
 add_subdirectory(aoc)
 add_subdirectory(ael)
 add_subdirectory(alg)
+# The FIW suite links libfiw, which only exists when utilities are built
+if(BUILD_UTILITIES)
+    add_subdirectory(fiw)
+endif()
