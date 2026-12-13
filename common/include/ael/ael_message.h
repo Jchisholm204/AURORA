@@ -16,14 +16,17 @@
 #define _AEL_MESSAGE_H_
 
 #include "ael_packet.h"
+#include "aoc/aoc_connection.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
-/* Opaque storage of ael_message_t: the 128-byte wire region plus the
- * receive-only metadata (from_ip, from_port) and tail padding. Must stay at
- * least as large as the internal layout visible under AEL_INTERNAL. */
-#define AEL_MESSAGE_OPAQUE_LEN 136
+/* Opaque storage of ael_message_t: the wire layout (identical to the
+ * internal ael_packet_t), receive-only metadata (from_ip, from_port), and
+ * tail padding. Calculated from the message and payload definitions; must
+ * stay at least as large as the internal layout visible under AEL_INTERNAL. */
+#define AEL_MESSAGE_LEN                                                        \
+    (5 * sizeof(uint64_t) + sizeof(ael_payload_t) + AEL_EVENT_MSG_LEN)
 
 /**
  * @brief Public event message object.
@@ -63,11 +66,16 @@ struct aurora_external_logger_message {
             uint16_t from_port;
         };
 #endif
-        char opaque[AEL_MESSAGE_OPAQUE_LEN];
+        char __reserved[AEL_MESSAGE_LEN];
     };
 };
 
 typedef struct aurora_external_logger_message ael_message_t;
+
+#ifdef AEL_INTERNAL
+_Static_assert(sizeof(ael_message_t) == AEL_MESSAGE_LEN,
+               "message storage must match AEL_MESSAGE_LEN");
+#endif
 
 /**
  * @brief Create a heap message object with origin details and no payload.
@@ -107,8 +115,8 @@ extern eAEL_error ael_message_init(ael_message_t *pMsg, eAEL_origin origin,
 /**
  * @brief Fill the CLI event payload (connect or disconnect).
  *
- * Connect stores the message's group ID in the version field and group_size
- * in the size field. Disconnect zeroes the payload.
+ * Both events store the message's group ID in the version field and
+ * group_size in the size field.
  *
  * @param pMsg Message storage (stack or heap allocated)
  * @param event eAEL_EVENT_CLI_CONNECT or eAEL_EVENT_CLI_DISCONNECT
@@ -151,8 +159,7 @@ extern eAEL_error ael_message_init_failure(ael_message_t *pMsg,
  * @return eAEL_OK, or an eAEL_error code
  */
 extern eAEL_error ael_message_init_checkpoint(ael_message_t *pMsg,
-                                              eAEL_event event,
-                                              int64_t version,
+                                              eAEL_event event, int64_t version,
                                               size_t n_regions,
                                               const char *name);
 
@@ -169,9 +176,9 @@ extern eAEL_error ael_message_init_checkpoint(ael_message_t *pMsg,
  * @param name Optional region name copied into the payload
  * @return eAEL_OK, or an eAEL_error code
  */
-extern eAEL_error ael_message_init_region(ael_message_t *pMsg,
-                                          eAEL_event event, int64_t id,
-                                          size_t size, const char *name);
+extern eAEL_error ael_message_init_region(ael_message_t *pMsg, eAEL_event event,
+                                          int64_t id, size_t size,
+                                          const char *name);
 
 /**
  * @brief Compute and store the message CRC.
@@ -195,11 +202,26 @@ extern eAEL_error ael_message_finalize(ael_message_t *pMsg);
  * @param event_type Output: event code, may be NULL
  * @param rank Output: origin rank, may be NULL
  * @param group_id Output: origin group ID, may be NULL
+ * @param pTimestamp Output: send timestamp in nanoseconds, may be NULL
  * @return eAEL_OK, or an eAEL_error code
  */
 extern eAEL_error ael_message_unpack(ael_message_t *pMsg, eAEL_origin *origin,
                                      eAEL_event *event_type, uint64_t *rank,
-                                     uint64_t *group_id);
+                                     uint64_t *group_id, uint64_t *pTimestamp);
+
+/**
+ * @brief Unpack the datagram source of a received message as a connection.
+ *
+ * Creates an AOC connection from the receive metadata: an unset or loopback
+ * source yields a "localhost" connection. The connection is heap allocated;
+ * release it with aoc_connection_destroy. *ppConnection is NULL on failure.
+ *
+ * @param pMsg Received message
+ * @param ppConnection Output: source connection, freed by the caller
+ * @return eAEL_OK, or an eAEL_error code
+ */
+extern eAEL_error ael_message_unpack_origin(
+    ael_message_t *pMsg, const aoc_connection_t **ppConnection);
 
 /**
  * @brief Get the message string of a received message.
@@ -220,8 +242,7 @@ extern const char *ael_message_unpack_string(ael_message_t *pMsg);
  * @param group_size Output: group size from the size field, may be NULL
  * @return eAEL_OK, or an eAEL_error code
  */
-extern eAEL_error ael_message_unpack_cli(ael_message_t *pMsg,
-                                         eAEL_event *event,
+extern eAEL_error ael_message_unpack_cli(ael_message_t *pMsg, eAEL_event *event,
                                          uint64_t *group_size);
 
 /**

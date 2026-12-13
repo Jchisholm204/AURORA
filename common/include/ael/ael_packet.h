@@ -15,6 +15,8 @@
 #ifndef _AEL_PACKET_H_
 #define _AEL_PACKET_H_
 
+#include "ael_error.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -47,46 +49,21 @@ __extension__ enum aurora_external_logger_origin_e : uint16_t {
 };
 
 struct aurora_external_logger_payload {
-    int64_t id_version;
-    uint64_t size;
-    char name[AEL_NAME_LEN];
+    union {
+#ifdef AEL_INTERNAL
+        struct {
+            int64_t id_version;
+            uint64_t size;
+            char name[AEL_NAME_LEN];
+        };
+#endif
+        char __reserved[2 * sizeof(uint64_t) + AEL_NAME_LEN];
+    };
 };
 
 typedef enum aurora_external_logger_event_e eAEL_event;
 typedef enum aurora_external_logger_origin_e eAEL_origin;
 typedef struct aurora_external_logger_payload ael_payload_t;
-
-#ifndef BIT
-#define BIT(x) ((1) << (x))
-#endif
-
-/* Shared by the handle API (ael.h) and the message API (ael_message.h) */
-enum aurora_external_logger_error_e {
-    eAEL_OK = 0,
-
-    /* Transient: retry, or discard the datagram and continue */
-    eAEL_ERR_INTR = BIT(0),
-    eAEL_ERR_TIMEOUT = BIT(1),
-    eAEL_ERR_SIZE = BIT(2),
-    eAEL_ERR_CRC = BIT(3),
-    eAEL_ERR_EVENT = BIT(4),
-    eAEL_ERR_ORIGIN = BIT(5),
-    eAEL_ERR_SEND = BIT(6),
-
-    /* Caller errors: fatal, the handle itself remains valid */
-    eAEL_ERR_NULL = BIT(7),
-    eAEL_ERR_COUNT = BIT(8),
-    eAEL_ERR_IP = BIT(9),
-
-    /* Handle errors: fatal */
-    eAEL_ERR_SOCKET = BIT(10),
-    eAEL_ERR_RECV = BIT(11),
-
-    /* Retrying the same call cannot succeed */
-    eAEL_ERR_FATAL = BIT(12),
-};
-
-typedef enum aurora_external_logger_error_e eAEL_error;
 
 _Static_assert(sizeof(eAEL_event) == 2, "unexpected eAEL_event size");
 _Static_assert(sizeof(eAEL_origin) == 2, "unexpected eAEL_origin size");
@@ -113,8 +90,7 @@ _Static_assert(offsetof(ael_packet_t, group_id) == 8,
                "unexpected group_id offset");
 _Static_assert(offsetof(ael_packet_t, timestamp) == 16,
                "unexpected timestamp offset");
-_Static_assert(offsetof(ael_packet_t, event) == 24,
-               "unexpected event offset");
+_Static_assert(offsetof(ael_packet_t, event) == 24, "unexpected event offset");
 _Static_assert(offsetof(ael_packet_t, origin) == 26,
                "unexpected origin offset");
 _Static_assert(offsetof(ael_packet_t, crc) == 28, "unexpected crc offset");

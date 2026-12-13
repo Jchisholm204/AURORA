@@ -92,8 +92,7 @@ extern eAEL_error ael_add_recipient(ael_hndl *pHndl,
 /**
  * @brief Send a caller-built message object to all configured recipients.
  *
- * The message is finalized (CRC applied) before transmission; the first 128
- * bytes of the message are what goes on the wire.
+ * The message is finalized (CRC applied) before transmission.
  *
  * @param pHndl AEL handle
  * @param pMsg Message object, built with ael_message_create/ael_message_init
@@ -132,6 +131,9 @@ extern eAEL_error ael_send_failure(ael_hndl *pHndl, int64_t exit_code,
 
 /**
  * @brief Send a client disconnect event.
+ *
+ * The payload contains the group ID in the version field and the group size
+ * in the size field (from handle initialization), matching connect.
  *
  * @param pHndl AEL handle
  * @param event_message Optional message copied into the packet
@@ -175,11 +177,12 @@ extern eAEL_error ael_send_region(ael_hndl *pHndl, eAEL_event id,
                                   const char *name, const char *event_message);
 
 /**
- * @brief Non-blocking check for pending datagrams.
+ * @brief Report how many datagrams are queued on the socket.
  *
- * Reports how many datagrams are queued on the socket. On Linux the kernel
- * only reports the head datagram, so the count saturates at 1 while datagrams
- * are pending; re-check after each receive to drain the queue.
+ * Backed by the socket pending-byte count (FIONREAD), which on Linux reflects
+ * only the head datagram. This is not a perfect mechanism: treat the result
+ * as a rough underestimate, usable for batch event processing. Re-check after
+ * each receive to drain the queue.
  *
  * @param pHndl AEL handle
  * @param pAvailable_msgs Output: number of pending messages

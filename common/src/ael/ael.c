@@ -18,7 +18,6 @@
 #include "log.h"
 
 #include <arpa/inet.h>
-#include <assert.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -30,13 +29,16 @@
 ael_hndl *ael_create_instance(eAEL_origin origin, uint64_t rank,
                               uint64_t group_id, uint64_t group_size,
                               uint16_t local_port, size_t max_recipients) {
+    if ((unsigned) origin >= (unsigned) eAEL_N_ORIGIN) {
+        log_error("AEL: invalid origin code %d", (int) origin);
+        return NULL;
+    }
+
     ael_hndl *pHndl = calloc(1, sizeof(ael_hndl));
     if (!pHndl) {
         log_error("Bad Alloc??");
         return NULL;
     }
-
-    assert(origin < eAEL_N_ORIGIN);
 
     pHndl->rank = rank;
     pHndl->group_id = group_id;

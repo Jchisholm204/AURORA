@@ -37,7 +37,7 @@ static void _ael_decode(const ael_packet_t *pPacket,
     assert(pFrom != NULL);
     assert(pMsg != NULL);
 
-    memset(pMsg, 0, sizeof(*pMsg));
+    memset(pMsg, 0, sizeof(ael_message_t));
 
     pMsg->rank = pPacket->rank;
     pMsg->group_id = pPacket->group_id;

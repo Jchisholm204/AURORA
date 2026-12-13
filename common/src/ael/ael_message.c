@@ -5,7 +5,7 @@
  * @brief AURORA External Logger message object API.
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -15,6 +15,8 @@
 
 #include "log.h"
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +54,7 @@ eAEL_error ael_message_init(ael_message_t *pMsg, eAEL_origin origin,
     }
 
     /* The event code and payload are left to the payload initializers. */
-    memset(pMsg, 0, sizeof(*pMsg));
+    memset(pMsg, 0, sizeof(ael_message_t));
 
     uint64_t timestamp = 0;
     struct timespec ts;
@@ -88,16 +90,13 @@ eAEL_error ael_message_init_cli(ael_message_t *pMsg, eAEL_event event,
 
     pMsg->event = event;
 
-    if (event == eAEL_EVENT_CLI_CONNECT) {
-        /* Zero first: set_payload skips a NULL name, and a reused message
-           must not keep a stale payload.name. */
-        memset(&pMsg->payload, 0, sizeof(pMsg->payload));
-        _ael_packet_set_payload(&pMsg->payload, (int64_t) pMsg->group_id,
-                                group_size, NULL);
-    } else {
-        /* Disconnect keeps the zeroed payload, matching the wire history. */
-        memset(&pMsg->payload, 0, sizeof(pMsg->payload));
-    }
+    /* Universal CLI payload: connect and disconnect both carry the group ID
+       in the version field and the group size in the size field. Zero first:
+       set_payload skips a NULL name, and a reused message must not keep a
+       stale payload.name. */
+    memset(&pMsg->payload, 0, sizeof(pMsg->payload));
+    _ael_packet_set_payload(&pMsg->payload, (int64_t) pMsg->group_id,
+                            group_size, NULL);
 
     return eAEL_OK;
 }
@@ -188,7 +187,7 @@ eAEL_error ael_message_finalize(ael_message_t *pMsg) {
 
 eAEL_error ael_message_unpack(ael_message_t *pMsg, eAEL_origin *origin,
                               eAEL_event *event_type, uint64_t *rank,
-                              uint64_t *group_id) {
+                              uint64_t *group_id, uint64_t *pTimestamp) {
     if (!pMsg) {
         log_error("NULL Parameter");
         return eAEL_ERR_NULL | eAEL_ERR_FATAL;
@@ -205,6 +204,49 @@ eAEL_error ael_message_unpack(ael_message_t *pMsg, eAEL_origin *origin,
     }
     if (group_id) {
         *group_id = pMsg->group_id;
+    }
+    if (pTimestamp) {
+        *pTimestamp = pMsg->timestamp_ns;
+    }
+
+    return eAEL_OK;
+}
+
+eAEL_error ael_message_unpack_origin(ael_message_t *pMsg,
+                                     const aoc_connection_t **ppConnection) {
+    /* Clear the output first: every failure path leaves it NULL */
+    if (ppConnection) {
+        *ppConnection = NULL;
+    }
+    if (!pMsg || !ppConnection) {
+        log_error("NULL Parameter");
+        return eAEL_ERR_NULL | eAEL_ERR_FATAL;
+    }
+
+    /* Unset or loopback source: the datagram came from the local endpoint.
+       from_ip is stored in host byte order (see _ael_decode). */
+    if (pMsg->from_ip == 0 || pMsg->from_ip == INADDR_LOOPBACK) {
+        *ppConnection =
+            aoc_connection_create_hostname("localhost", pMsg->from_port);
+        if (!*ppConnection) {
+            log_error("AEL unpack origin: localhost connection failed");
+            return eAEL_ERR_IP | eAEL_ERR_FATAL;
+        }
+        return eAEL_OK;
+    }
+
+    char ip[AOC_IP_LEN];
+    struct in_addr addr = {.s_addr = htonl(pMsg->from_ip)};
+    if (inet_ntop(AF_INET, &addr, ip, sizeof(ip)) == NULL) {
+        log_error("AEL unpack origin: cannot format IP 0x%08x",
+                  pMsg->from_ip);
+        return eAEL_ERR_IP | eAEL_ERR_FATAL;
+    }
+
+    *ppConnection = aoc_connection_create_ip(ip, pMsg->from_port);
+    if (!*ppConnection) {
+        log_error("Bad Alloc??");
+        return eAEL_ERR_NULL | eAEL_ERR_FATAL;
     }
 
     return eAEL_OK;
