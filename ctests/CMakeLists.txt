@@ -28,3 +28,4 @@ set(SCRATCH_ROOT_DIR "/tmp/aurora-ctest"
 add_subdirectory(afv)
 add_subdirectory(aoc)
 add_subdirectory(ael)
+add_subdirectory(alg)
