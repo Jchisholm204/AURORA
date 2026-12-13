@@ -7,7 +7,7 @@
  * @author Qwen4-35B-A3B-GGUF OpenCode Free
  * @brief AURORA Log Grouper public API: instance, queries, and message
  *        processing
- * @version 0.3
+ * @version 0.4
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
  *
@@ -270,19 +270,23 @@ eAEL_error alg_process_msg(alg_hndl *pHndl, ael_message_t *pMessage) {
     }
 
     /* Member identity is the datagram source endpoint (rank alone is not
-     * unique); keep the ip as a host order number, as stored */
+     * unique); keep the ip as a host order number, as stored. An origin
+     * failure is fatal: a zeroed endpoint would conflate senders and could
+     * fake a completed group */
     uint32_t src_ip = 0;
     uint16_t src_port = 0;
     const aoc_connection_t *pSource = NULL;
-    if (ael_message_unpack_origin(pMessage, &pSource) == eAEL_OK && pSource) {
-        src_port = aoc_connection_get_port(pSource);
-        const char *ip_str = aoc_connection_get_ip(pSource);
-        if (ip_str) {
-            (void) inet_pton(AF_INET, ip_str, &src_ip);
-            src_ip = ntohl(src_ip);
-        }
-        aoc_connection_destroy(&pSource);
+    eAEL_error origin_rc = ael_message_unpack_origin(pMessage, &pSource);
+    if (origin_rc != eAEL_OK) {
+        return origin_rc;
     }
+    src_port = aoc_connection_get_port(pSource);
+    const char *ip_str = aoc_connection_get_ip(pSource);
+    if (ip_str) {
+        (void) inet_pton(AF_INET, ip_str, &src_ip);
+        src_ip = ntohl(src_ip);
+    }
+    aoc_connection_destroy(&pSource);
 
     return _alg_process(pHndl, origin, rank, group_id, event, payload_id,
                         group_size, src_ip, src_port);

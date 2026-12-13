@@ -6,7 +6,7 @@
  * @author Claude Fable 5.2 (claude-fable-5-2) Claude Code
  * @author Qwen4-35B-A3B-GGUF OpenCode Free
  * @brief AURORA Log Grouper group and event tracking internals
- * @version 0.1
+ * @version 0.2
  * @date Created: 2026-12-12
  * @modified Last Modified: 2026-12-12
  *
@@ -124,6 +124,12 @@ static struct alg_tracker *_alg_find_tracker(struct alg_group *pGroup,
     struct alg_tracker *pTracker = _alg_lookup_tracker(pGroup, event, key);
     if (pTracker) {
         return pTracker;
+    }
+
+    /* Cap reached: the caller tells this from an alloc failure by
+     * n_trackers and drops the event */
+    if (pGroup->n_trackers >= ALG_MAX_TRACKERS) {
+        return NULL;
     }
 
     if (!_alg_grow((void **) &pGroup->trackers, &pGroup->cap_trackers,
@@ -248,6 +254,13 @@ eAEL_error _alg_process(alg_hndl *pHndl, eAEL_origin origin, uint64_t rank,
 
     struct alg_tracker *pTracker = _alg_find_tracker(pGroup, event, key);
     if (!pTracker) {
+        if (pGroup->n_trackers >= ALG_MAX_TRACKERS) {
+            log_warn("Group origin %d id %" PRIu64 " at tracker cap %d, "
+                     "dropped event %d key %" PRId64 " (rank %" PRIu64 ")",
+                     (int) pGroup->origin, pGroup->group_id, ALG_MAX_TRACKERS,
+                     (int) event, key, rank);
+            return eAEL_OK;
+        }
         return eAEL_ERR_FATAL;
     }
 

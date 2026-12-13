@@ -6,7 +6,7 @@
  * @author Claude Fable 5.2 (claude-fable-5-2) Claude Code
  * @author Qwen4-35B-A3B-GGUF OpenCode Free
  * @brief AURORA Log Grouper interface
- * @version 0.3
+ * @version 0.4
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
  *
@@ -32,7 +32,13 @@
  * a valid size is received, a group can report its first member but never
  * completes.
  *
+ * A group keeps at most ALG_MAX_TRACKERS event trackers (a compile-time cap,
+ * default 4096); a distinct event past the cap is dropped with a warning
+ * instead of growing the group without bound.
+ *
  * Errors: ALG is tightly coupled to AEL and has no error enum of its own.
+ * An alg_process_msg failure on a message whose origin cannot be unpacked
+ * propagates that fatal error instead of tracking a zeroed member identity.
  * alg_process_msg returns the failing eAEL_error code directly;
  * alg_process_all negates one into its ssize_t result so it stays distinct
  * from a processed-message count.
@@ -48,7 +54,13 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+// Maximum number of group trackers active at any time (malloc cap)
+#ifndef ALG_MAX_TRACKERS
+#define ALG_MAX_TRACKERS 4096
+#endif
+
 #ifdef ALG_INTERNAL
+
 
 /* One sender of a group event. The rank alone is not unique (every ARE
  * instance reports rank 0), so the sending endpoint is part of the identity */
