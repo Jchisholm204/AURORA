@@ -1,3 +1,15 @@
+/**
+ * @file heatdis_aurora.c
+ * @author Jacob Chisholm (https://Jchisholm204.github.io)
+ * @author Qwen4-35B-A3B-GGUF AtomicChat OpenCode
+ * @brief Heat distribution benchmark with AURORA checkpoint/restart
+ * @version 0.1
+ * @date Created: 2026-04-12
+ * @modified Last Modified: 2026-12-13
+ *
+ * @copyright Copyright (c) 2026
+ */
+
 #include "aul.h"
 #include "heatdis.h"
 
@@ -80,7 +92,7 @@ int main(int argc, char *argv[]) {
     double wtime, *h, *g, memSize, localerror, globalerror = 1;
 
     if (argc < 3) {
-        printf("Usage: <mem_in_mb> <checkpoint_dir> <opt_server_hostname>\n");
+        printf("Usage: <mem_in_mb> <toml_config>\n");
         for (int i = 1; i < argc; i++) {
             printf("\t%s", argv[i]);
         }
@@ -105,18 +117,8 @@ int main(int argc, char *argv[]) {
     aul_conf.rank = rank;
     aul_conf.opt_group_id = 0;
     aul_conf.opt_group_size = nbProcs;
-    aul_conf.persistent_path = strdup(argv[2]);
-    if (argc >= 4) {
-        aul_conf.opt_hostname = argv[3];
-    }
-
-    aul_el_client_t el_localhost = {
-        .ip = "127.0.0.1",
-        .port = 8334,
-    };
-
-    aul_conf.opt_AEL_configs = &el_localhost;
-    aul_conf.opt_n_AEL_configs = 1;
+    // argv[2]: AURORA TOML config (persistent path, backend, logging)
+    aul_conf.opt_toml_config = argv[2];
 
     TIME_REGION("Init", rank) {
         if (AUL_Init(&aul_conf) != 0) {

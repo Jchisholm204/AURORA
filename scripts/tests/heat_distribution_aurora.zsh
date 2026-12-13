@@ -37,6 +37,16 @@ function build_test_heat_distribution(){
         ${TEST_BUILD_DIR} \
         ${BACKEND_BUILD_DIR} \
         ${BACKEND_PROCS}
+
+    # Create the AURORA TOML config file (same pattern as the VeloC test cfg)
+    cat << EOF > "${TMP_DIR}/heatdis_aurora.toml"
+[checkpointing]
+persistent_path = "${CHECKPOINT_DIR}"
+
+[logging]
+print_level = "INFO"
+file_level = "ERROR"
+EOF
 }
 
 function setup_test_heat_distribution(){
@@ -58,7 +68,7 @@ function run_test_heat_distribution(){
     ath_launch_test \
         "${JOB_NAME}_p${PROCS}_i${ITERATION}_m${MEM_MB}_b${BACKEND_PROCS}" \
         "${LOG_DIR}" \
-        "${TEST_BUILD_DIR}/tests/heatdis_aurora ${MEM_MB} ${CHECKPOINT_DIR} ${BACKEND_NODES}" \
+        "${TEST_BUILD_DIR}/tests/heatdis_aurora ${MEM_MB} ${TMP_DIR}/heatdis_aurora.toml" \
         "${TEST_NODES}" \
         ${PROCS} \
         "${BACKEND_BUILD_DIR}/server/aurora_remote_engine" \
@@ -69,7 +79,7 @@ function run_test_heat_distribution(){
     ath_launch_test \
         "${JOB_NAME}_p${PROCS}_i${ITERATION}_m${MEM_MB}_b${BACKEND_PROCS}_restore" \
         "${LOG_DIR}" \
-        "${TEST_BUILD_DIR}/tests/heatdis_aurora ${MEM_MB} ${CHECKPOINT_DIR} ${BACKEND_NODES}" \
+        "${TEST_BUILD_DIR}/tests/heatdis_aurora ${MEM_MB} ${TMP_DIR}/heatdis_aurora.toml" \
         "${TEST_NODES}" \
         ${PROCS} \
         "${BACKEND_BUILD_DIR}/server/aurora_remote_engine" \

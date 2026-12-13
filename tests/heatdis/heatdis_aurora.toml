@@ -1,0 +1,55 @@
+# Sample AURORA TOML config for heatdis_aurora — every supported option.
+# Usage: heatdis_aurora <memory_mb> <this file>
+# The persistent path must exist before the run: mkdir -p /tmp/aurora_heatdis_ckpt
+
+[checkpointing]
+# Required. Directory that holds checkpoint data; must exist already.
+persistent_path = "checkpoints"
+
+[remote_engine]
+# Launch the Remote Engine locally instead of connecting to one. Default: false.
+auto_launch = false
+# Use mDNS discovery when no engine is pinned below. Default: true.
+auto_discovery = true
+# Seconds between engine liveliness checks. 0 disables the watchdog.
+# Omitted or < 0 selects the compiled default (10).
+watchdog_interval = 0
+# Retries before declaring the client dead. Compiled default: 2.
+watchdog_retries = 2
+# Pin a specific engine instead of discovery (takes priority over mDNS;
+# with auto_discovery = false a failed pin is a hard error). Examples:
+# ip = "192.168.1.50"
+# hostname = "engine-host"
+# port = 8080
+
+[strategies]
+# Checkpoint strategy: "FULL" (default) or "INCREMENTAL".
+checkpointing = "FULL"
+# Memory strategy: "ALL" (default) or "POOL".
+memory = "ALL"
+# Restore strategy: "LOCAL" (default) or "REMOTE".
+restore = "LOCAL"
+
+[logging]
+# Console level: TRACE, DEBUG, INFO (default), WARN, ERROR, FATAL.
+print_level = "INFO"
+# File level, same choices. Omitted selects the default (INFO).
+file_level = "ERROR"
+# Directory for log files; must exist already. /tmp is used here so the
+# sample runs with no extra setup (e.g. "/tmp/aurora_heatdis_logs").
+# log_directory = "/tmp"
+
+# External log forwarders: an array of tables, up to 256 entries.
+# Each entry needs "ip" or "hostname", plus "port". Examples:
+# [[external_logger]]
+# hostname = "localhost"
+# port = 9000
+#
+
+[[external_logger]]
+ip = "127.0.0.1"
+port = 8334
+
+[[external_logger]]
+ip = "127.0.0.1"
+port = 8335
