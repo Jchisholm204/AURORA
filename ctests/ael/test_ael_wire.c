@@ -5,7 +5,8 @@
  * @brief AEL loopback wire-behavior correctness tests: the full
  *        check/wait/recv pattern, CLI and payload event roundtrips, a
  *        distinct-content multi-pending drain via the clientserver suite,
- *        and recipient management error rows.
+ *        recipient management error rows, recipient capacity limits, and
+ *        fan-out delivery at the cap.
  * @version 0.1
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
@@ -24,9 +25,13 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
 
 #define AEL_WIRE_PORT 18335
 
@@ -296,4 +301,138 @@ TEST_C(wire, recipient_errors)
     }
 
     aoc_connection_destroy(&conn);
+}
+
+/* Bind one loopback UDP socket to a kernel-picked port; the fd stays open
+ * for later receives. Returns -1 on failure. */
+static int wire_bind_loopback(uint16_t *pPort) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in addr;
+    socklen_t len;
+
+    if (fd < 0) {
+        return -1;
+    }
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    len = sizeof(addr);
+    if (bind(fd, (struct sockaddr *) &addr, sizeof(addr)) < 0 ||
+        getsockname(fd, (struct sockaddr *) &addr, &len) < 0) {
+        close(fd);
+        return -1;
+    }
+    *pPort = ntohs(addr.sin_port);
+    return fd;
+}
+
+/* Recipient capacity: the send-peer array is fixed at creation. For every
+ * limit the cap is enforced exactly: all adds up to the limit succeed, the
+ * next is rejected. Zero capacity rejects the first add and sends refuse
+ * safely instead of touching the NULL peer array. A nonsensical cap cannot
+ * wrap the allocation size into a small buffer: creation fails cleanly. */
+TEST_C(wire, recipient_limits)
+{
+    const size_t limits[] = {0, 1, 2, 16, 1000};
+    const aoc_connection_t *conn = aoc_connection_create_ip("127.0.0.1", 9);
+    CHECK_C(conn != NULL);
+    if (conn == NULL) {
+        return;
+    }
+
+    for (size_t l = 0; l < sizeof(limits) / sizeof(limits[0]); l++) {
+        ael_hndl *tx =
+            ael_create_instance(eAEL_ORIGIN_AUL, 1, 2, 3, 0, limits[l]);
+        CHECK_C(tx != NULL);
+        if (tx == NULL) {
+            continue;
+        }
+
+        /* Duplicates are allowed, so one endpoint fills every slot */
+        for (size_t i = 0; i < limits[l]; i++) {
+            CHECK_EQUAL_C_INT(eAEL_OK, ael_add_recipient(tx, conn));
+        }
+        CHECK_EQUAL_C_INT(eAEL_ERR_COUNT | eAEL_ERR_FATAL,
+                          ael_add_recipient(tx, conn));
+
+        if (limits[l] == 0) {
+            CHECK_EQUAL_C_INT(eAEL_ERR_SEND | eAEL_ERR_FATAL,
+                              ael_send_connect(tx, "nobody"));
+        }
+        ael_destroy_instance(&tx);
+    }
+
+    CHECK_C(ael_create_instance(eAEL_ORIGIN_AUL, 1, 2, 3, 0, SIZE_MAX) ==
+            NULL);
+
+    aoc_connection_destroy(&conn);
+}
+
+/* Fan-out at the cap: at limits 1, 2, and 16 the sender delivers exactly
+ * one full-size datagram to every real receiver and no second copy. */
+TEST_C(wire, recipient_fanout)
+{
+    enum { MAX_N = 16 };
+    const size_t limits[] = {1, 2, 16};
+
+    for (size_t l = 0; l < sizeof(limits) / sizeof(limits[0]); l++) {
+        const size_t n = limits[l];
+        int fds[MAX_N];
+        const aoc_connection_t *conns[MAX_N] = {NULL};
+        for (size_t i = 0; i < MAX_N; i++) {
+            fds[i] = -1;
+        }
+
+        ael_hndl *tx = ael_create_instance(eAEL_ORIGIN_AUL, 1, 2, 3, 0, n);
+        CHECK_C(tx != NULL);
+        if (tx == NULL) {
+            continue;
+        }
+
+        bool ok = true;
+        for (size_t i = 0; i < n; i++) {
+            uint16_t port = 0;
+            fds[i] = wire_bind_loopback(&port);
+            if (fds[i] < 0) {
+                ok = false;
+                break;
+            }
+            conns[i] = aoc_connection_create_ip("127.0.0.1", port);
+            if (conns[i] == NULL ||
+                ael_add_recipient(tx, conns[i]) != eAEL_OK) {
+                ok = false;
+                break;
+            }
+        }
+
+        if (ok) {
+            CHECK_EQUAL_C_INT(eAEL_OK, ael_send_connect(tx, "fanout"));
+
+            /* Every receiver gets exactly one full-size datagram */
+            for (size_t i = 0; i < n && ok; i++) {
+                struct timeval tv = {.tv_sec = 2, .tv_usec = 0};
+                (void) setsockopt(fds[i], SOL_SOCKET, SO_RCVTIMEO, &tv,
+                                  sizeof(tv));
+                char buf[512];
+                ssize_t got = recv(fds[i], buf, sizeof(buf), 0);
+                ok = got == (ssize_t) sizeof(ael_packet_t);
+                if (ok) {
+                    /* No second copy: the send loop stayed in bounds */
+                    got = recv(fds[i], buf, sizeof(buf), MSG_DONTWAIT);
+                    ok = got < 0;
+                }
+            }
+        }
+        CHECK_C(ok);
+
+        for (size_t i = 0; i < MAX_N; i++) {
+            if (fds[i] >= 0) {
+                close(fds[i]);
+            }
+            if (conns[i]) {
+                aoc_connection_destroy(&conns[i]);
+            }
+        }
+        ael_destroy_instance(&tx);
+    }
 }
