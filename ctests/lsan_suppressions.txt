@@ -1,0 +1,10 @@
+# LSan suppressions for the ASan test gate (wired via LSAN_OPTIONS in the
+# top-level Makefile's test target).
+#
+# When a CppUTest CHECK fails, the failure record it builds holds SimpleString
+# buffers that the test-abort longjmp never frees, so every failing check
+# leaks a little framework memory. Upstream knows — cpputest#1270: "I got a
+# lot of leaks due to the longjmp usage ... really really really hard to fix."
+# AURORA code never allocates through CppUTest's test allocator, so matching
+# on it hides framework noise only; program leaks still fail the run.
+leak:TestMemoryAllocator

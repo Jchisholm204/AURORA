@@ -34,7 +34,8 @@ Git reports `dubious ownership`, hence the `-c safe.directory=...` above.
 | `common/src/arm/` | AURORA Region Manager (`arm`) — checkpoint regions, UCX AM messaging |
 | `lib/` | Shared client library (`libaul.so`), public headers in `lib/include/` |
 | `server/src/` | Remote engine (`aurora_remote_engine`): `aim` dispatch, `acr`, `acl` listener, `are` main loop |
-| `tests/` | Test programs, one directory per suite, each with a `build.cmake` |
+| `tests/` | Runtime/benchmark test programs, one directory per suite, each with a `build.cmake` |
+| `ctests/` | Correctness suites registered with CTest — see [`ctest.md`](./ctest.md) |
 | `docs/` | Design docs, server/client API docs, build instructions |
 | `scripts/` | Cluster env scripts, test drivers |
 | `checkpoints/`, `results/` | Data only — **`results/` is ~67 GB**, never copy the repo wholesale |
@@ -55,7 +56,7 @@ Ignore `results/`, `checkpoints/`, `build/`, `.cache/` in any recursive scan.
 
 - Server main: `server/src/main.c` → `are_main()` in `server/src/are.c`
 - Client API: `lib/include/aul.h`, defaults in `lib/src/aul_configuration.c`
-- Build wiring: root `CMakeLists.txt`, then `common/`, `server/`, `lib/`, `tests/`
+- Build wiring: root `CMakeLists.txt`, then `common/`, `server/`, `lib/`, `tests/`, `ctests/`
 
 ## Build in your own directory, never in `build/`
 
@@ -88,6 +89,7 @@ UCX_HOME=/usr/local make BUILD_DIR=/tmp/opencode/aurora-build clean all
 /tmp/opencode/aurora-build/lib/libaul.so
 /tmp/opencode/aurora-build/server/aurora_remote_engine
 /tmp/opencode/aurora-build/tests/<test_name>
+/tmp/opencode/aurora-build/ctests/<test_name>
 /tmp/opencode/aurora-build/compile_commands.json
 ```
 
@@ -109,8 +111,8 @@ mutagen can rename or add files, and stale objects mask breakage.
 
 ### Base package only (no tests)
 
-The Makefile offers no way to pass extra `-D` flags, and `-DBUILD_TESTING=ON` is
-hardcoded. To skip the tests, bypass `gen_cmake_host` and configure directly:
+The Makefile passes through only `BUILD_TYPE` and `ASAN`; `-DBUILD_TESTING=ON`
+is hardcoded. To skip the tests, bypass `gen_cmake_host` and configure directly:
 
 ```bash
 cd /Documents/AURORA
@@ -138,7 +140,7 @@ ldd /tmp/opencode/aurora-build/server/aurora_remote_engine | grep libuc
 # expect: /usr/local/lib/libucp.so.0   (1.17.0)
 
 # tests present? VeLOC ones must be absent when VeLOC is not installed
-find /tmp/opencode/aurora-build/tests -maxdepth 1 -type f -perm -u+x
+find /tmp/opencode/aurora-build/tests /tmp/opencode/aurora-build/ctests -maxdepth 1 -type f -perm -u+x
 ```
 
 A healthy configure prints `Found UCX though CMake` and `Found MPI with CMAKE`,

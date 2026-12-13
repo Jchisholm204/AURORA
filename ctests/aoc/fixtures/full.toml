@@ -1,0 +1,38 @@
+# Golden example: a complete AURORA configuration. Every value here is
+# round-trip verified by ctests/aoc (toml.load_full).
+
+# Persistent checkpointing and fault tolerance
+[checkpointing]
+persistent_path = "/tmp/checkpoints" # Path for persistent checkpoints and metadata
+checksum = false                     # Embed checksum data in checkpoint files (planned key; ignored for now)
+
+# AURORA Remote Engine connection (omit or leave empty to auto-discover back ends)
+[remote_engine]
+auto_launch = false        # Attempt to automatically launch the ARE binary
+auto_discovery = false     # Automatically find, and attempt a connection to the ARE
+hostname = "localhost"     # Hostname of the specific Remote Engine to use
+# ip = "127.0.0.1"         # IP of a specific ARE to use (alternative to hostname)
+port = 8080                # Port of the Remote Engine to connect to
+watchdog_interval = 15     # Seconds between server liveliness checks on clients (0 = off)
+watchdog_retries = 3       # Retries performed by the watchdog before declaring a failure
+
+# List of UDP external loggers (IPv4 address and port pairs, or hostname + port)
+[[external_logger]]
+hostname = "localhost"
+port = 9000
+
+[[external_logger]]
+ip = "127.0.0.1"
+port = 9001
+
+# Default AURORA strategies
+[strategies]
+checkpointing = "INCREMENTAL" # "FULL" or "INCREMENTAL"
+memory = "POOL"               # "ALL" or "POOL"
+restore = "REMOTE"            # "LOCAL" or "REMOTE"
+
+# Logging configuration
+[logging]
+print_level = "DEBUG"     # Console logging level
+file_level = "ERROR"      # File logging level
+log_directory = "/tmp"    # Directory for AURORA log files

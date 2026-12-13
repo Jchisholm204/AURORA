@@ -1,0 +1,8 @@
+# Golden example: turning the watchdog off. An explicit watchdog_interval = 0
+# disables liveliness checks; omitting the key keeps the compiled default.
+
+[checkpointing]
+persistent_path = "/tmp/checkpoints"
+
+[remote_engine]
+watchdog_interval = 0

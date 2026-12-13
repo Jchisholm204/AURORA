@@ -4,7 +4,7 @@
  * @brief
  * @version 0.3
  * @date Created: 2026-04-01
- * @modified Last Modified: 2026-10-15
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -35,7 +35,8 @@ struct aurora_file_versioning_handle
 typedef struct aurora_file_versioning_handle afv_hndl;
 
 extern afv_hndl *afv_create_instance(uint64_t rank, uint64_t group_id,
-                                     int64_t group_size, char *persistent_path,
+                                     int64_t group_size,
+                                     const char *persistent_path,
                                      bool with_ec);
 
 extern void afv_destroy_instance(afv_hndl **ppHndl);

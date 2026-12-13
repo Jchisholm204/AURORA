@@ -2,10 +2,11 @@
  * @file listener_csv.h
  * @author Connor Leung (https://github.com/connor-leung)
  * @author Claude Opus 5.5 (claude-opus-5-5) Claude Code
+ * @author Qwen4-35B-A3B OpenCode Free
  * @brief CSV sink for received AEL messages
  * @version 0.1
  * @date Created: 2026-11-06
- * @modified Last Modified: 2026-11-06
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -36,7 +37,7 @@ extern FILE *listener_csv_open(const char *path);
  * @param pMsg Received message
  * @return true on success
  */
-extern bool listener_csv_write(FILE *fp, const ael_message_t *pMsg);
+extern bool listener_csv_write(FILE *fp, ael_message_t *pMsg);
 
 /**
  * @brief Format a nanosecond epoch timestamp as ISO 8601 UTC
@@ -48,15 +49,5 @@ extern bool listener_csv_write(FILE *fp, const ael_message_t *pMsg);
  * @return buf
  */
 extern char *listener_format_time(uint64_t timestamp_ns, char *buf, size_t len);
-
-/**
- * @brief Format a host byte order IPv4 address as dotted decimal
- *
- * @param ip Address in host byte order
- * @param buf Output buffer of at least INET_ADDRSTRLEN bytes
- * @param len Output buffer length
- * @return buf
- */
-extern char *listener_format_ip(uint32_t ip, char *buf, size_t len);
 
 #endif

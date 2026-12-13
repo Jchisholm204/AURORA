@@ -1,0 +1,5 @@
+# Golden example: the minimal valid configuration. persistent_path is the only
+# required key; every omitted option resolves to its compiled AOC_*_DEFAULT.
+
+[checkpointing]
+persistent_path = "/tmp/checkpoints"

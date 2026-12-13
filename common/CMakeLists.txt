@@ -4,6 +4,7 @@ file(GLOB_RECURSE LIB_TARG_SOURCES FOLLOW_SYMLINKS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c
     ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/log.c/src/*.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/tomlc17/src/*.c
 )
 
 add_library(${LIB_TARG} STATIC ${LIB_TARG_SOURCES})
@@ -21,6 +22,7 @@ target_include_directories(${LIB_TARG} PUBLIC
 target_include_directories(${LIB_TARG} PRIVATE 
     # ${CMAKE_CURRENT_SOURCE_DIR}/mdns
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/mdns>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/tomlc17/src>
 )
 
 target_compile_options(${LIB_TARG} PRIVATE ${GENERIC_COMPILE_OPTIONS})
