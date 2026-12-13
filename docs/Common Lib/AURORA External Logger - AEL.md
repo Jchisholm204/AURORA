@@ -109,9 +109,10 @@ eAEL_error ael_message_init(ael_message_t* pMsg, eAEL_origin origin, uint64_t ra
 - All functions organize data into a generalized "pack event" function
 ##### Initialize CLI Event (Message) Payload
 - Supports connection and disconnection event types
+- Both events carry the message's group ID (version field) and the group size (size field)
 - Requires:
 	- The Message Object's memory (stack or heap allocated)
-	- The event type: `eAEL_EVENT_CLI_CONNECT` or `eAEL_EVENT_DISCONNECT`
+	- The event type: `eAEL_EVENT_CLI_CONNECT` or `eAEL_EVENT_CLI_DISCONNECT`
 	- The Group Size (must be at least 1)
 
 ```c
@@ -171,10 +172,11 @@ eAEL_error ael_message_finalize(ael_message_t* pMsg);
 	- Packet Metadata Event Type
 	- Origin ID
 	- Origin Group ID
+	- Send Timestamp (nanoseconds since the Unix epoch)
 	- `eAEL_error` unpack status
 
 ```c
-eAEL_error ael_message_unpack(ael_message_t* pMsg, eAEL_origin *origin, eAEL_event *event_type, uint64_t *rank,  uint64_t *group_id);
+eAEL_error ael_message_unpack(ael_message_t* pMsg, eAEL_origin *origin, eAEL_event *event_type, uint64_t *rank,  uint64_t *group_id, uint64_t *pTimestamp);
 ```
 #### Unpack Event (Message) Message
 - Unpacks the event message "message string"
@@ -187,13 +189,27 @@ eAEL_error ael_message_unpack(ael_message_t* pMsg, eAEL_origin *origin, eAEL_eve
 ```c
 const char *ael_message_unpack_string(ael_message_t* pMsg);
 ```
+#### Unpack Event (Message) Origin
+- Unpacks the datagram source of a received message (only set by the receive path)
+- An unset or loopback source yields a "localhost" connection
+- The connection is heap allocated; release it with [[Research/Checkpoint Restart/AURORA V0.2.0/Common Lib/AURORA Operating Configuration - AOC#Deconstruction|aoc_connection_destroy]]
+- Requires:
+	- The Message Object's memory (stack or heap allocated)
+	- Pointer storage for the connection (stack or heap allocated); set to `NULL` on any failure
+- Returns:
+	- `ppConnection`: [[Research/Checkpoint Restart/AURORA V0.2.0/Common Lib/AURORA Operating Configuration - AOC|AOC]] Connection details of the transmitting AEL
+	- `eAEL_error` unpack status
+
+```c
+eAEL_error ael_message_unpack_origin(ael_message_t* pMsg, const aoc_connection_t **ppConnection);
+```
 #### Unpack CLI Event (Message) Payload
 - Supports connection and disconnection event types
 - Any return parameter can be passed as NULL to avoid attempting to return it
 - Requires:
 	- The Message Object's memory (stack or heap allocated)
 - Returns:
-	- The event type: `eAEL_EVENT_CLI_CONNECT` or `eAEL_EVENT_DISCONNECT`
+	- The event type: `eAEL_EVENT_CLI_CONNECT` or `eAEL_EVENT_CLI_DISCONNECT`
 	- The Group Size (must be at least 1)
 
 ```c
