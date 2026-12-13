@@ -16,6 +16,8 @@
 
 #include <CppUTest/TestHarness_c.h>
 
+#include <assert.h>
+
 TEST_GROUP_C_SETUP(config) { }
 TEST_GROUP_C_TEARDOWN(config) { }
 
@@ -33,6 +35,8 @@ static const char *_req_args[] = {
  * @brief Parse prog + args; caller frees the config with fiw_config_destroy
  */
 static fiw_config_t *_parse(char **args, int n_args) {
+    /* argv holds the program name plus the arguments */
+    assert(n_args >= 0 && n_args <= N_REQ + 8 - 1);
     char *argv[N_REQ + 8];
     int argc = 0;
     argv[argc++] = "crash_this_node_test";
@@ -46,6 +50,8 @@ static fiw_config_t *_parse(char **args, int n_args) {
  * @brief Parse the required arguments only, plus up to 3 extras
  */
 static fiw_config_t *_parse_with(char **extras, int n_extras) {
+    /* args holds the required set plus the extras */
+    assert(n_extras >= 0 && n_extras <= 3);
     char *args[N_REQ + 3];
     for (int i = 0; i < N_REQ; i++) {
         args[i] = (char *) _req_args[i];
@@ -67,6 +73,27 @@ TEST_C(config, required_parsed) {
     CHECK_EQUAL_C_INT(7, (int) pConfig->payload_id);
     CHECK_EQUAL_C_INT(3, (int) pConfig->group_id);
     CHECK_EQUAL_C_INT(4242, (int) pConfig->crash_pid);
+    fiw_config_destroy(&pConfig);
+}
+
+TEST_C(config, arguments_in_any_order) {
+    /* The same arguments with the optional one first and the required
+     * ones reversed: parsing must not depend on argument order */
+    char *args[1 + N_REQ] = {"--instant"};
+    for (int i = 0; i < N_REQ; i++) {
+        args[1 + i] = (char *) _req_args[N_REQ - 1 - i];
+    }
+    fiw_config_t *pConfig = _parse(args, 1 + N_REQ);
+    CHECK_C(pConfig != NULL);
+    if (!pConfig) {
+        return;
+    }
+    CHECK_EQUAL_C_INT(eAEL_ORIGIN_AUL, (int) pConfig->origin);
+    CHECK_EQUAL_C_INT(eAEL_EVENT_CHECKPOINT_START, (int) pConfig->event);
+    CHECK_EQUAL_C_INT(7, (int) pConfig->payload_id);
+    CHECK_EQUAL_C_INT(3, (int) pConfig->group_id);
+    CHECK_EQUAL_C_INT(4242, (int) pConfig->crash_pid);
+    CHECK_C(pConfig->instant);
     fiw_config_destroy(&pConfig);
 }
 

@@ -22,6 +22,7 @@ TEST_GROUP_C_WRAPPER(config)
 };
 
 TEST_C_WRAPPER(config, required_parsed)
+TEST_C_WRAPPER(config, arguments_in_any_order)
 TEST_C_WRAPPER(config, defaults_applied)
 TEST_C_WRAPPER(config, missing_required_returns_null)
 TEST_C_WRAPPER(config, invalid_required_values)

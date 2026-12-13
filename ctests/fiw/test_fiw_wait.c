@@ -4,7 +4,7 @@
  * @author Qwen4-35B-A3B-GGUF OpenCode Free
  * @brief FIW injection wait loop correctness: the fire path over real UDP
  *        loopback (instant and all-ranks completion) and the timeout path.
- * @version 0.1
+ * @version 0.2
  * @date Created: 2026-12-13
  * @modified Last Modified: 2026-12-13
  *
@@ -61,12 +61,14 @@ static uint16_t random_udp_port(void) {
 
 struct wait_sender_args {
     uint16_t rx_port;
-    size_t n_members;
+    size_t n_members;         /* ranks that send connect datagrams */
+    volatile size_t n_report; /* of those, ranks that also send the event */
     volatile bool *pStop;
 };
 
 /**
- * @brief Send connect + event datagrams from n_members simulated AUL ranks
+ * @brief Send connect datagrams from all n_members simulated AUL ranks and
+ *        event datagrams from the first n_report of them
  *
  * Retries every 50ms until the wait returns or 2.5s elapse: ALG
  * de-duplicates repeated connects from the same rank and connection, and
@@ -96,10 +98,14 @@ static void *_wait_sender_thread(void *pArg) {
     }
 
     for (int round = 0; round < 50 && !*pArgs->pStop; round++) {
+        size_t nReport = pArgs->n_report;
         for (size_t i = 0; i < nMembers; i++) {
             (void) ael_send_connect(ppTx[i], NULL);
-            (void) ael_send_checkpoint(ppTx[i], eAEL_EVENT_CHECKPOINT_START,
-                                       WAIT_VERSION, 1, "ck", NULL);
+            if (i < nReport) {
+                (void) ael_send_checkpoint(ppTx[i],
+                                           eAEL_EVENT_CHECKPOINT_START,
+                                           WAIT_VERSION, 1, "ck", NULL);
+            }
         }
         usleep(50 * 1000);
     }
@@ -141,14 +147,17 @@ TEST_C(wait, fires_when_event_arrives) {
     bool stop = false;
     struct wait_sender_args args = {
         .rx_port = port,
-        .n_members = 1,
+        .n_members = 2,
+        .n_report = 1,
         .pStop = &stop,
     };
 
     pthread_t tid;
     CHECK_C(pthread_create(&tid, NULL, _wait_sender_thread, &args) == 0);
 
-    /* Instant: the single sender's event must fire the wait */
+    /* Instant: two members connect but only one reports the event.
+     * alg_completed_all would refuse until both report, so firing here
+     * proves the wait uses the any-member rule */
     fiw_config_t config = _wait_config(port, true, 3000);
     CHECK_C(fiw_injection_wait(&config));
 
@@ -167,15 +176,21 @@ TEST_C(wait, fires_when_all_ranks_complete) {
     struct wait_sender_args args = {
         .rx_port = port,
         .n_members = 2,
+        .n_report = 1,
         .pStop = &stop,
     };
 
     pthread_t tid;
     CHECK_C(pthread_create(&tid, NULL, _wait_sender_thread, &args) == 0);
 
-    /* Non-instant: fires only once both ranks report the event */
-    fiw_config_t config = _wait_config(port, false, 3000);
-    CHECK_C(fiw_injection_wait(&config));
+    /* 1 of 2 members reported: the wait must time out, not fire early */
+    fiw_config_t config = _wait_config(port, false, 500);
+    CHECK_C(!fiw_injection_wait(&config));
+
+    /* 2 of 2 reported: the wait must now fire */
+    args.n_report = 2;
+    fiw_config_t full = _wait_config(port, false, 3000);
+    CHECK_C(fiw_injection_wait(&full));
 
     stop = true;
     pthread_join(tid, NULL);
@@ -221,6 +236,7 @@ TEST_C(wait, notifies_all_targets) {
         struct wait_sender_args args = {
             .rx_port = fiwPort,
             .n_members = 1,
+            .n_report = 1,
             .pStop = &stop,
         };
         pthread_t tid;

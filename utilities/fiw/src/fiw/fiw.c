@@ -18,6 +18,7 @@
 #include "log.h"
 
 #include <limits.h>
+#include <stdio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -32,7 +33,9 @@ bool fiw_check_conditions(bool requires_sudo) {
         return false;
     }
     if (requires_sudo) {
-        log_warn("This program will crash the system when the event fires");
+        /* stderr, not log_warn: log level filtering must not silence it */
+        fprintf(stderr, "WARNING: This program will crash the system "
+                        "when the event fires\n");
     }
     return true;
 }
