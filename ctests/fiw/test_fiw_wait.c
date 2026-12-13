@@ -120,7 +120,8 @@ static fiw_config_t _wait_config(uint16_t port, bool instant,
         .instant = instant,
         .timeout_ms = timeout_ms,
         .poll_ms = 50,
-        .pAelTarget = NULL,
+        .pAelTargets = NULL,
+        .nAelTargets = 0,
         .crash_pid = 4242,
         .origin = eAEL_ORIGIN_AUL,
         .event = eAEL_EVENT_CHECKPOINT_START,
@@ -190,4 +191,60 @@ TEST_C(wait, times_out_without_event) {
     /* No sender: the wait must give up at the timeout, not hang */
     fiw_config_t config = _wait_config(port, false, 300);
     CHECK_C(!fiw_injection_wait(&config));
+}
+
+TEST_C(wait, notifies_all_targets) {
+    uint16_t fiwPort = random_udp_port();
+    uint16_t port1 = random_udp_port();
+    uint16_t port2 = random_udp_port();
+    CHECK_C(fiwPort != 0 && port1 != 0 && port2 != 0);
+    if (fiwPort == 0 || port1 == 0 || port2 == 0) {
+        return;
+    }
+
+    /* Two AEL listeners standing in for external failure event targets,
+     * bound before the wait so FIW's notifications have somewhere to go */
+    ael_hndl *rx1 = ael_create_instance(eAEL_ORIGIN_HOST, 0, 0, 0, port1, 0);
+    ael_hndl *rx2 = ael_create_instance(eAEL_ORIGIN_HOST, 0, 0, 0, port2, 0);
+    CHECK_C(rx1 != NULL && rx2 != NULL);
+
+    const aoc_connection_t *targets[2] = {NULL, NULL};
+    targets[0] = aoc_connection_create_ip((char *) "127.0.0.1", port1);
+    targets[1] = aoc_connection_create_ip((char *) "127.0.0.1", port2);
+
+    if (rx1 && rx2 && targets[0] && targets[1]) {
+        fiw_config_t config = _wait_config(fiwPort, true, 3000);
+        config.pAelTargets = targets;
+        config.nAelTargets = 2;
+
+        bool stop = false;
+        struct wait_sender_args args = {
+            .rx_port = fiwPort,
+            .n_members = 1,
+            .pStop = &stop,
+        };
+        pthread_t tid;
+        CHECK_C(pthread_create(&tid, NULL, _wait_sender_thread, &args) == 0);
+
+        CHECK_C(fiw_injection_wait(&config));
+
+        stop = true;
+        pthread_join(tid, NULL);
+
+        /* Every target must have received FIW's notifications */
+        size_t n1 = 0;
+        size_t n2 = 0;
+        CHECK_C(ael_recv_size(rx1, &n1) == eAEL_OK);
+        CHECK_C(ael_recv_size(rx2, &n2) == eAEL_OK);
+        CHECK_C(n1 > 0);
+        CHECK_C(n2 > 0);
+    }
+
+    for (int i = 0; i < 2; i++) {
+        if (targets[i]) {
+            aoc_connection_destroy(&targets[i]);
+        }
+    }
+    ael_destroy_instance(&rx1);
+    ael_destroy_instance(&rx2);
 }

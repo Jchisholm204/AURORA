@@ -5,9 +5,9 @@
  * @brief Failure Injection Wrapper common interface: command line
  *        configuration, the AEL event wait loop, and pre-injection
  *        condition checks shared by every crash_this_node_* tool.
- * @version 0.1
+ * @version 0.2
  * @date Created: 2026-12-12
- * @modified Last Modified: 2026-12-12
+ * @modified Last Modified: 2026-12-13
  *
  * @copyright Copyright (c) 2026
  */
@@ -38,8 +38,10 @@ typedef struct fiw_config {
     int64_t timeout_ms;
     /** AEL event polling interval in milliseconds (default 100) */
     int64_t poll_ms;
-    /** Recipient for failure/disconnect notifications, or NULL for none */
-    const aoc_connection_t *pAelTarget;
+    /** AEL recipients for failure/disconnect notifications; NULL for none */
+    const aoc_connection_t **pAelTargets;
+    /** Number of entries in pAelTargets */
+    size_t nAelTargets;
     /** PID of the program to inject faults into */
     pid_t crash_pid;
     /** Origin group to watch (AUL, ARE) */

@@ -59,21 +59,26 @@ bool fiw_injection_wait(fiw_config_t *pConfig) {
 
     ael_hndl *pAEL = ael_create_instance(eAEL_ORIGIN_FAIL, 0,
                                          pConfig->group_id, 1,
-                                         pConfig->port, 1);
+                                         pConfig->port,
+                                         pConfig->nAelTargets);
     if (!pAEL) {
         goto done;
     }
 
     /* All notifications are optional: with no target configured there is
      * nowhere to send them (AEL rejects sends without recipients) */
-    if (pConfig->pAelTarget) {
-        eAEL_error rc = ael_add_recipient(pAEL, pConfig->pAelTarget);
-        if (rc != eAEL_OK) {
-            log_error("AEL Error: %d", (int) rc);
-            goto done;
+    if (pConfig->nAelTargets > 0) {
+        for (size_t i = 0; i < pConfig->nAelTargets; i++) {
+            eAEL_error rc =
+                ael_add_recipient(pAEL, pConfig->pAelTargets[i]);
+            if (rc != eAEL_OK) {
+                log_error("AEL Error: %d", (int) rc);
+                goto done;
+            }
         }
 
-        rc = ael_send_connect(pAEL, "failure injection wrapper listening");
+        eAEL_error rc =
+            ael_send_connect(pAEL, "failure injection wrapper listening");
         if (rc != eAEL_OK) {
             log_error("AEL Error: %d", (int) rc);
             goto done;
@@ -138,7 +143,7 @@ bool fiw_injection_wait(fiw_config_t *pConfig) {
 
     if (fired) {
         log_info("Injection event met, failing now");
-        if (pConfig->pAelTarget) {
+        if (pConfig->nAelTargets > 0) {
             eAEL_error rc = ael_send_failure(
                 pAEL, FIW_FAILURE_EXIT_CODE, "failure injection fired", NULL);
             if (rc != eAEL_OK) {
@@ -147,7 +152,7 @@ bool fiw_injection_wait(fiw_config_t *pConfig) {
         }
     } else {
         log_warn("Injection event not received before timeout");
-        if (pConfig->pAelTarget) {
+        if (pConfig->nAelTargets > 0) {
             eAEL_error rc =
                 ael_send_disconnect(pAEL, "failure injection wrapper giving up");
             if (rc != eAEL_OK) {
@@ -157,7 +162,11 @@ bool fiw_injection_wait(fiw_config_t *pConfig) {
     }
 
 done:
-    ael_destroy_instance(&pAEL);
+    /* pAEL is NULL when ael_create_instance failed: destroying it would
+     * log a misleading NULL Parameter on top of the real error */
+    if (pAEL) {
+        ael_destroy_instance(&pAEL);
+    }
     alg_destroy_instance(&pALG);
     return fired;
 }

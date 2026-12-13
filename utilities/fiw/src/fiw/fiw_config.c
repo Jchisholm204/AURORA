@@ -4,7 +4,7 @@
  * @author Qwen4-35B-A3B-GGUF OpenCode Free
  * @brief Failure Injection Wrapper launch argument parsing and
  *        configuration lifecycle.
- * @version 0.1
+ * @version 0.2
  * @date Created: 2026-12-13
  * @modified Last Modified: 2026-12-13
  *
@@ -35,7 +35,7 @@ static void _fiw_usage(void) {
             "[--port=<ael listen port, default %d>] [--instant] "
             "[--timeout=<ms before giving up, default %d for forever>] "
             "[--poll=<ael polling ms, default %d>] "
-            "[--ael=<ip>:<port> failure event target]\n",
+            "[--ael=<ip>:<port> failure event target, repeatable]\n",
             FIW_DEFAULT_PORT, FIW_DEFAULT_TIMEOUT_MS, FIW_DEFAULT_POLL_MS);
 }
 
@@ -116,6 +116,33 @@ static const aoc_connection_t *_fiw_parse_target(const char *s) {
     }
     /* create_ip validates the IPv4 form and logs its own failure */
     return aoc_connection_create_ip(ip, (uint16_t) port);
+}
+
+/**
+ * @brief Append a target to the config's recipient list; on success the
+ * list owns pConn
+ */
+static bool _fiw_add_target(fiw_config_t *pConfig,
+                            const aoc_connection_t *pConn) {
+    const aoc_connection_t **pNew =
+        realloc((void *) pConfig->pAelTargets,
+                (pConfig->nAelTargets + 1) * sizeof(*pNew));
+    if (!pNew) {
+        return false;
+    }
+    pNew[pConfig->nAelTargets++] = pConn;
+    pConfig->pAelTargets = pNew;
+    return true;
+}
+
+/**
+ * @brief Free every target connection and the array holding them
+ */
+static void _fiw_free_targets(fiw_config_t *pConfig) {
+    for (size_t i = 0; i < pConfig->nAelTargets; i++) {
+        aoc_connection_destroy(&pConfig->pAelTargets[i]);
+    }
+    free(pConfig->pAelTargets);
 }
 
 fiw_config_t *fiw_config_create(int *argc, char **argv) {
@@ -211,11 +238,12 @@ fiw_config_t *fiw_config_create(int *argc, char **argv) {
                 log_error("Invalid --ael value '%s' (want ip:port)", val);
                 goto fail;
             }
-            /* A repeated --ael replaces the earlier target */
-            if (pConfig->pAelTarget) {
-                aoc_connection_destroy(&pConfig->pAelTarget);
+            /* Every --ael appends: the wrapper notifies all of them */
+            if (!_fiw_add_target(pConfig, pTarget)) {
+                aoc_connection_destroy(&pTarget);
+                log_error("Bad Alloc??");
+                goto fail;
             }
-            pConfig->pAelTarget = pTarget;
         } else if (strcmp(arg, "--instant") == 0) {
             pConfig->instant = true;
         } else {
@@ -234,9 +262,7 @@ fiw_config_t *fiw_config_create(int *argc, char **argv) {
 
 fail:
     _fiw_usage();
-    if (pConfig->pAelTarget) {
-        aoc_connection_destroy(&pConfig->pAelTarget);
-    }
+    _fiw_free_targets(pConfig);
     free(pConfig);
     return NULL;
 }
@@ -246,9 +272,7 @@ void fiw_config_destroy(fiw_config_t **ppConfig) {
         return;
     }
     fiw_config_t *pConfig = *ppConfig;
-    if (pConfig->pAelTarget) {
-        aoc_connection_destroy(&pConfig->pAelTarget);
-    }
+    _fiw_free_targets(pConfig);
     free(pConfig);
     *ppConfig = NULL;
 }

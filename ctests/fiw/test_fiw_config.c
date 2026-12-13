@@ -5,9 +5,9 @@
  * @brief FIW launch configuration correctness tests: required and
  *        optional argument parsing, defaults, invalid values, and
  *        destroy semantics.
- * @version 0.1
+ * @version 0.2
  * @date Created: 2026-12-12
- * @modified Last Modified: 2026-12-12
+ * @modified Last Modified: 2026-12-13
  *
  * @copyright Copyright (c) 2026
  */
@@ -80,7 +80,8 @@ TEST_C(config, defaults_applied) {
     CHECK_EQUAL_C_INT(100, (int) pConfig->poll_ms);
     CHECK_EQUAL_C_INT(-1, (int) pConfig->timeout_ms);
     CHECK_C(!(pConfig->instant));
-    CHECK_C(pConfig->pAelTarget == NULL);
+    CHECK_C(pConfig->pAelTargets == NULL);
+    CHECK_EQUAL_C_INT(0, (int) pConfig->nAelTargets);
     fiw_config_destroy(&pConfig);
 }
 
@@ -178,27 +179,29 @@ TEST_C(config, ael_target_parsed) {
     if (!pConfig) {
         return;
     }
-    CHECK_C(pConfig->pAelTarget != NULL);
-    if (pConfig->pAelTarget) {
+    CHECK_EQUAL_C_INT(1, (int) pConfig->nAelTargets);
+    if (pConfig->pAelTargets && pConfig->nAelTargets >= 1) {
         CHECK_EQUAL_C_STRING("127.0.0.1",
-                             aoc_connection_get_ip(pConfig->pAelTarget));
+                             aoc_connection_get_ip(pConfig->pAelTargets[0]));
         CHECK_EQUAL_C_INT(9000, (int) aoc_connection_get_port(
-                                     pConfig->pAelTarget));
+                                     pConfig->pAelTargets[0]));
     }
     fiw_config_destroy(&pConfig);
 }
 
-TEST_C(config, repeated_ael_replaces) {
+TEST_C(config, repeated_ael_appends) {
     char *extras[2] = {"--ael=127.0.0.1:9000", "--ael=127.0.0.1:9001"};
     fiw_config_t *pConfig = _parse_with(extras, 2);
     CHECK_C(pConfig != NULL);
     if (!pConfig) {
         return;
     }
-    CHECK_C(pConfig->pAelTarget != NULL);
-    if (pConfig->pAelTarget) {
+    CHECK_EQUAL_C_INT(2, (int) pConfig->nAelTargets);
+    if (pConfig->pAelTargets && pConfig->nAelTargets == 2) {
+        CHECK_EQUAL_C_INT(9000, (int) aoc_connection_get_port(
+                                     pConfig->pAelTargets[0]));
         CHECK_EQUAL_C_INT(9001, (int) aoc_connection_get_port(
-                                     pConfig->pAelTarget));
+                                     pConfig->pAelTargets[1]));
     }
     fiw_config_destroy(&pConfig);
 }

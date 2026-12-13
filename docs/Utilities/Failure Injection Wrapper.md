@@ -19,7 +19,7 @@ Wraps common failure tools inside targeted injectors.
 	- Default: Crash after all ranks complete the event. With `--instant`; after the first rank completes the event
 	- Timeout to wait for the event before exiting without executing a failure defaults to infinity (-1)
 	- The AEL event polling interval (defaults 100ms)
-	- The AEL target ip:port to broadcast failure events to (defaults to none)
+	- The AEL target ip:port to broadcast failure events to; repeat the flag for multiple targets (defaults to none)
 - Requires:
 	- The PID of the program to inject faults into
 	- The AEL origin group to watch for events (AUL, ARE)
