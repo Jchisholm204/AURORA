@@ -1,5 +1,6 @@
-# FIW correctness suite: launch configuration parsing and the pre-injection
-# condition check. One binary per surface; every CppUTest test is registered
+# FIW correctness suite: launch configuration parsing, the injection wait
+# loop, and the pre-injection condition check. One binary per surface; every
+# CppUTest test is registered
 # as its own CTest test with an exact-match filter. Subproject added via
 # add_subdirectory() from ctests/CMakeLists.txt (guarded on BUILD_UTILITIES
 # there, since the suite links libfiw).

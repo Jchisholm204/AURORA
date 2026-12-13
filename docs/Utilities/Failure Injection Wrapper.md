@@ -16,18 +16,19 @@ Wraps common failure tools inside targeted injectors.
 - All failure injection scripts use the same launch pattern
 - Optional:
 	- The AEL listen port to use (default `8821`)
-	- Default: Crash after all ranks complete the event. With `-i`; after the first rank completes the event
+	- Default: Crash after all ranks complete the event. With `--instant`; after the first rank completes the event
 	- Timeout to wait for the event before exiting without executing a failure defaults to infinity (-1)
 	- The AEL event polling interval (defaults 100ms)
 	- The AEL target ip:port to broadcast failure events to (defaults to none)
 - Requires:
 	- The PID of the program to inject faults into
 	- The AEL origin group to watch for events (AUL, ARE)
+	- The numeric group id of the watched group, used for the ALG completion check (--group)
 	- The AEL event type to crash on (checkpoint start/end, region add/remove)
 	- The AEL event payload id to crash on (checkpoint version, region id)
 
 ```sh
-./build/utilities/fiw/crash_this_node_${TOOL} --port=${PORT} --origin={ORIGIN} --event=${EVENT} --id=${PYLD_ID} --instant --crashpid=${APP_PID} --timeout=-1 --poll=100 --ael="${AEL_IP}:${AEL_PORT}"
+./build/utilities/fiw/crash_this_node_${TOOL} --port=${PORT} --origin={ORIGIN} --event=${EVENT} --id=${PYLD_ID} --group=${GROUP_ID} --instant --crashpid=${APP_PID} --timeout=-1 --poll=100 --ael="${AEL_IP}:${AEL_PORT}"
 ```
 ## Failure Wrapper Types
 ### Nofail

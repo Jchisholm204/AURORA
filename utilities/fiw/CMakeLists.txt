@@ -27,6 +27,10 @@ target_link_libraries(${FIW_LIB_TARG} PUBLIC
 # are one entry each in this list
 set(FIW_WRAPPERS nofail sigfault)
 
+# Install list collected from the same wrapper list, so a new wrapper can
+# never be built but silently skipped by install()
+set(FIW_INSTALL_TARGETS ${FIW_LIB_TARG})
+
 foreach(short ${FIW_WRAPPERS})
     set(targ crash_this_node_${short})
 
@@ -41,9 +45,11 @@ foreach(short ${FIW_WRAPPERS})
     set_target_properties(${targ} PROPERTIES
         INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}"
     )
+
+    list(APPEND FIW_INSTALL_TARGETS ${targ})
 endforeach()
 
-install(TARGETS ${FIW_LIB_TARG} crash_this_node_nofail crash_this_node_sigfault
+install(TARGETS ${FIW_INSTALL_TARGETS}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
