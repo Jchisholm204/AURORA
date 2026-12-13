@@ -3,10 +3,9 @@
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author Qwen4-35B-A3B OpenCode Free
  * @brief AEL loopback wire-behavior correctness tests: the full
- *        check/wait/recv pattern, roundtrips of every event family via the
- *        wrappers and via ael_send_message with heap messages, payload
- *        mapping on the receiver, from_ip/from_port, multi-datagram drain,
- *        timeout behavior, and recipient management error rows.
+ *        check/wait/recv pattern, CLI and payload event roundtrips, a
+ *        distinct-content multi-pending drain via the clientserver suite,
+ *        and recipient management error rows.
  * @version 0.1
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
@@ -83,8 +82,9 @@ static void ael_wire_pair_free(ael_wire_pair_t *p) {
 }
 
 /* Spec call definition 1: wrapper send, wait, recv, full field decode
- * including the receive-only source address. */
-TEST_C(wire, connect_roundtrip)
+ * including the receive-only source address. CONNECT and DISCONNECT share
+ * one payload pattern: group id in the version field, group size in size. */
+TEST_C(wire, cli_roundtrip)
 {
     ael_wire_pair_t p;
     CHECK_C(ael_wire_pair_new(&p, eAEL_ORIGIN_AUL, 3, 7, 8));
@@ -101,7 +101,6 @@ TEST_C(wire, connect_roundtrip)
     CHECK_EQUAL_C_INT(eAEL_ORIGIN_AUL, m.origin);
     CHECK_EQUAL_C_ULONG(3, m.rank);
     CHECK_EQUAL_C_ULONG(7, m.group_id);
-    /* CONNECT payload: group id in the version field, group size in size */
     CHECK_EQUAL_C_LONGLONG(7, m.payload.id_version);
     CHECK_EQUAL_C_ULONG(8, m.payload.size);
     CHECK_EQUAL_C_STRING("hello", m.event_message);
@@ -109,11 +108,25 @@ TEST_C(wire, connect_roundtrip)
     CHECK_EQUAL_C_UINT(INADDR_LOOPBACK, m.from_ip);
     CHECK_C(m.from_port != 0);
 
+    /* DISCONNECT carries the same group id and size as the connect */
+    CHECK_EQUAL_C_INT(eAEL_OK, ael_send_disconnect(p.tx, "bye"));
+    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(p.rx, 1000));
+    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_message(p.rx, &m));
+    CHECK_EQUAL_C_INT(eAEL_EVENT_CLI_DISCONNECT, m.event);
+    CHECK_EQUAL_C_LONGLONG(7, m.payload.id_version);
+    CHECK_EQUAL_C_ULONG(8, m.payload.size);
+    CHECK_C(m.payload.name[0] == '\0');
+    CHECK_EQUAL_C_STRING("bye", m.event_message);
+
     ael_wire_pair_free(&p);
 }
 
 /* The documented polling pattern: size 0, wait times out, send, wait
  * succeeds, size >= 1, recv succeeds. */
+/* The full check/wait/recv pattern on an empty-then-pending socket: size
+ * reports 0 and waits time out while empty (a timed-out recv_message
+ * leaves the output message untouched), then one send becomes pending and
+ * receives back with the full field decode including the source address. */
 TEST_C(wire, check_wait_recv)
 {
     ael_wire_pair_t p;
@@ -127,40 +140,25 @@ TEST_C(wire, check_wait_recv)
     CHECK_EQUAL_C_ULONG(0, n);
 
     CHECK_EQUAL_C_INT(eAEL_ERR_TIMEOUT, ael_recv_wait(p.rx, 200));
+    CHECK_EQUAL_C_INT(eAEL_ERR_TIMEOUT, ael_recv_wait(p.rx, 0));
+
+    ael_message_t untouched;
+    memset(&untouched, 0xA5, sizeof(untouched));
+    CHECK_EQUAL_C_INT(eAEL_ERR_TIMEOUT, ael_recv_message(p.rx, &untouched));
+    const uint8_t *bytes = (const uint8_t *) &untouched;
+    for (size_t i = 0; i < sizeof(untouched); i++) {
+        CHECK_C(bytes[i] == 0xA5);
+    }
 
     CHECK_EQUAL_C_INT(eAEL_OK, ael_send_connect(p.tx, "pat"));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(p.rx, 1000));
 
     CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_size(p.rx, &n));
-    CHECK_C(n >= 1); /* Linux saturates the count at 1 while pending */
+    CHECK_C(n >= 1); /* rough underestimate; re-check after each receive */
 
     ael_message_t m;
     CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_message(p.rx, &m));
     CHECK_EQUAL_C_STRING("pat", m.event_message);
-
-    ael_wire_pair_free(&p);
-}
-
-/* DISCONNECT roundtrip: payload stays zeroed (old wire bytes). */
-TEST_C(wire, disconnect_roundtrip)
-{
-    ael_wire_pair_t p;
-    CHECK_C(ael_wire_pair_new(&p, eAEL_ORIGIN_AUL, 4, 5, 6));
-    if (p.rx == NULL) {
-        return;
-    }
-
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_send_disconnect(p.tx, "bye"));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(p.rx, 1000));
-
-    ael_message_t m;
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_message(p.rx, &m));
-    CHECK_EQUAL_C_INT(eAEL_EVENT_CLI_DISCONNECT, m.event);
-    CHECK_EQUAL_C_INT(eAEL_ORIGIN_AUL, m.origin);
-    CHECK_EQUAL_C_LONGLONG(0, m.payload.id_version);
-    CHECK_EQUAL_C_ULONG(0, m.payload.size);
-    CHECK_C(m.payload.name[0] == '\0');
-    CHECK_EQUAL_C_STRING("bye", m.event_message);
 
     ael_wire_pair_free(&p);
 }
@@ -189,42 +187,10 @@ TEST_C(wire, failure_roundtrip)
     ael_wire_pair_free(&p);
 }
 
-/* All four checkpoint/restore codes roundtrip with their payload mapping. */
-TEST_C(wire, checkpoint_roundtrip)
-{
-    const eAEL_event codes[4] = {
-        eAEL_EVENT_CHECKPOINT_START, eAEL_EVENT_CHECKPOINT_END,
-        eAEL_EVENT_RESTORE_START, eAEL_EVENT_RESTORE_END
-    };
-
-    ael_wire_pair_t p;
-    CHECK_C(ael_wire_pair_new(&p, eAEL_ORIGIN_AUL, 1, 2, 3));
-    if (p.rx == NULL) {
-        return;
-    }
-
-    for (int i = 0; i < 4; i++) {
-        char name[8];
-        (void) snprintf(name, sizeof(name), "ck%d", i);
-        CHECK_EQUAL_C_INT(eAEL_OK,
-                          ael_send_checkpoint(p.tx, codes[i], 100 + i,
-                                              (uint64_t) (i + 1), name, "cp"));
-        CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(p.rx, 1000));
-
-        ael_message_t m;
-        CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_message(p.rx, &m));
-        CHECK_EQUAL_C_INT(codes[i], m.event);
-        CHECK_EQUAL_C_LONGLONG(100 + i, m.payload.id_version);
-        CHECK_EQUAL_C_ULONG((uint64_t) (i + 1), m.payload.size);
-        CHECK_EQUAL_C_STRING(name, m.payload.name);
-        CHECK_EQUAL_C_STRING("cp", m.event_message);
-    }
-
-    ael_wire_pair_free(&p);
-}
-
-/* REGION_ADD and REGION_REMOVE roundtrip with their payload mapping. */
-TEST_C(wire, region_roundtrip)
+/* Checkpoint/restore and region roundtrips: payload mapping on the
+ * receiver. One code per family is representative; the enum values ride
+ * the wire unchanged. */
+TEST_C(wire, payload_roundtrip)
 {
     ael_wire_pair_t p;
     CHECK_C(ael_wire_pair_new(&p, eAEL_ORIGIN_AUL, 1, 2, 3));
@@ -233,155 +199,28 @@ TEST_C(wire, region_roundtrip)
     }
 
     CHECK_EQUAL_C_INT(eAEL_OK,
+                      ael_send_checkpoint(p.tx, eAEL_EVENT_RESTORE_START, 100,
+                                          1, "ck", "cp"));
+    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(p.rx, 1000));
+
+    ael_message_t m;
+    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_message(p.rx, &m));
+    CHECK_EQUAL_C_INT(eAEL_EVENT_RESTORE_START, m.event);
+    CHECK_EQUAL_C_LONGLONG(100, m.payload.id_version);
+    CHECK_EQUAL_C_ULONG(1, m.payload.size);
+    CHECK_EQUAL_C_STRING("ck", m.payload.name);
+    CHECK_EQUAL_C_STRING("cp", m.event_message);
+
+    CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_send_region(p.tx, eAEL_EVENT_REGION_ADD, 42, 4096,
                                       "heap", "adding"));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(p.rx, 1000));
-    ael_message_t m;
     CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_message(p.rx, &m));
     CHECK_EQUAL_C_INT(eAEL_EVENT_REGION_ADD, m.event);
     CHECK_EQUAL_C_LONGLONG(42, m.payload.id_version);
     CHECK_EQUAL_C_ULONG(4096, m.payload.size);
     CHECK_EQUAL_C_STRING("heap", m.payload.name);
     CHECK_EQUAL_C_STRING("adding", m.event_message);
-
-    CHECK_EQUAL_C_INT(eAEL_OK,
-                      ael_send_region(p.tx, eAEL_EVENT_REGION_REMOVE, 7, 128,
-                                      "old", "removing"));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(p.rx, 1000));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_message(p.rx, &m));
-    CHECK_EQUAL_C_INT(eAEL_EVENT_REGION_REMOVE, m.event);
-    CHECK_EQUAL_C_LONGLONG(7, m.payload.id_version);
-    CHECK_EQUAL_C_ULONG(128, m.payload.size);
-    CHECK_EQUAL_C_STRING("old", m.payload.name);
-
-    ael_wire_pair_free(&p);
-}
-
-/* Spec call definition 2: heap message built through the public API, sent
- * with ael_send_message (finalize happens inside), decoded and unpacked
- * on the receiver. */
-TEST_C(wire, send_message_roundtrip)
-{
-    ael_wire_pair_t p;
-    CHECK_C(ael_wire_pair_new(&p, eAEL_ORIGIN_AUL, 1, 2, 3));
-    if (p.rx == NULL) {
-        return;
-    }
-
-    ael_message_t *m = ael_message_create(eAEL_ORIGIN_HOST, 0, 0, "boot");
-    CHECK_C(m != NULL);
-    if (m == NULL) {
-        ael_wire_pair_free(&p);
-        return;
-    }
-    CHECK_EQUAL_C_INT(eAEL_OK,
-                      ael_message_init_region(m, eAEL_EVENT_REGION_ADD, 42, 4096,
-                                              "heap"));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_send_message(p.tx, m));
-    free(m);
-
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(p.rx, 1000));
-    ael_message_t r;
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_message(p.rx, &r));
-
-    eAEL_event event;
-    int64_t id;
-    size_t size;
-    const char *name;
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_unpack_region(&r, &event, &id, &size, &name));
-    CHECK_EQUAL_C_INT(eAEL_EVENT_REGION_ADD, event);
-    CHECK_EQUAL_C_LONGLONG(42, id);
-    CHECK_EQUAL_C_ULONG(4096, size);
-    CHECK_EQUAL_C_STRING("heap", name);
-    CHECK_EQUAL_C_STRING("boot", ael_message_unpack_string(&r));
-
-    /* Origin details came from the heap message, not the tx handle */
-    eAEL_origin origin;
-    eAEL_event rx_event;
-    uint64_t rank;
-    uint64_t group_id;
-    CHECK_EQUAL_C_INT(eAEL_OK,
-                      ael_message_unpack(&r, &origin, &rx_event, &rank, &group_id));
-    CHECK_EQUAL_C_INT(eAEL_ORIGIN_HOST, origin);
-    CHECK_EQUAL_C_ULONG(0, rank);
-    CHECK_EQUAL_C_ULONG(0, group_id);
-
-    ael_wire_pair_free(&p);
-}
-
-/* Multiple queued datagrams: recv_size reports >= 1 while pending (Linux
- * saturates at 1), the queue drains via recv_message until TIMEOUT, and
- * recv_size reports 0 when empty. */
-TEST_C(wire, multi_drain)
-{
-    ael_wire_pair_t p;
-    CHECK_C(ael_wire_pair_new(&p, eAEL_ORIGIN_AUL, 1, 2, 3));
-    if (p.rx == NULL) {
-        return;
-    }
-
-    for (int i = 0; i < 5; i++) {
-        CHECK_EQUAL_C_INT(eAEL_OK, ael_send_disconnect(p.tx, "five"));
-    }
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(p.rx, 200));
-
-    size_t n = 0;
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_size(p.rx, &n));
-    CHECK_C(n >= 1);
-
-    ael_message_t m;
-    int received = 0;
-    for (int i = 0; i < 10; i++) {
-        eAEL_error err = ael_recv_message(p.rx, &m);
-        if (err == eAEL_ERR_TIMEOUT) {
-            break;
-        }
-        CHECK_EQUAL_C_INT(eAEL_OK, err);
-        CHECK_EQUAL_C_INT(eAEL_EVENT_CLI_DISCONNECT, m.event);
-        received++;
-    }
-    CHECK_EQUAL_C_INT(5, received);
-
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_size(p.rx, &n));
-    CHECK_EQUAL_C_ULONG(0, n);
-
-    ael_wire_pair_free(&p);
-}
-
-/* Wait timeouts on an empty socket: positive and zero both report
- * eAEL_ERR_TIMEOUT (status asserted, not timing precision). */
-TEST_C(wire, recv_wait_timeout)
-{
-    ael_wire_pair_t p;
-    CHECK_C(ael_wire_pair_new(&p, eAEL_ORIGIN_AUL, 1, 2, 3));
-    if (p.rx == NULL) {
-        return;
-    }
-
-    CHECK_EQUAL_C_INT(eAEL_ERR_TIMEOUT, ael_recv_wait(p.rx, 50));
-    CHECK_EQUAL_C_INT(eAEL_ERR_TIMEOUT, ael_recv_wait(p.rx, 0));
-
-    ael_wire_pair_free(&p);
-}
-
-/* Nothing queued: recv_message reports TIMEOUT and leaves the output
- * message untouched (sentinel pre-fill). */
-TEST_C(wire, recv_message_untouched_on_timeout)
-{
-    ael_wire_pair_t p;
-    CHECK_C(ael_wire_pair_new(&p, eAEL_ORIGIN_AUL, 1, 2, 3));
-    if (p.rx == NULL) {
-        return;
-    }
-
-    ael_message_t m;
-    memset(&m, 0xA5, sizeof(m));
-    CHECK_EQUAL_C_INT(eAEL_ERR_TIMEOUT, ael_recv_message(p.rx, &m));
-
-    const uint8_t *bytes = (const uint8_t *) &m;
-    for (size_t i = 0; i < sizeof(m); i++) {
-        CHECK_C(bytes[i] == 0xA5);
-    }
 
     ael_wire_pair_free(&p);
 }

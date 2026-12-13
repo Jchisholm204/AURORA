@@ -7,7 +7,7 @@
  *        actual test from this translation unit (TestHarness_c.h pattern).
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -22,9 +22,6 @@ TEST_GROUP_C_WRAPPER(validation)
 };
 
 TEST_C_WRAPPER(validation, wrong_size)
-TEST_C_WRAPPER(validation, bad_crc)
-TEST_C_WRAPPER(validation, bad_event)
-TEST_C_WRAPPER(validation, bad_origin)
+TEST_C_WRAPPER(validation, bad_codes)
 TEST_C_WRAPPER(validation, validation_order)
-TEST_C_WRAPPER(validation, force_terminate_strings)
-TEST_C_WRAPPER(validation, empty_strings_ok)
+TEST_C_WRAPPER(validation, string_handling)

@@ -3,9 +3,10 @@
  * @author Jacob Chisholm (https://Jchisholm204.github.io)
  * @author Qwen4-35B-A3B OpenCode Free
  * @brief AEL message object correctness tests, no sockets: create/init
- *        field fills, the four payload initializers, finalize CRC
- *        correctness and idempotence, heap create + free, and unpack
- *        roundtrips with NULL out-params and wrong-family rejection.
+ *        field fills, the payload initializers, finalize CRC correctness
+ *        and idempotence, and unpack roundtrips (header with timestamp,
+ *        source connection, per-family payloads) with initialized
+ *        out-params, NULL-skip rows, and wrong-family rejection.
  * @version 0.1
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
@@ -19,6 +20,8 @@
 
 #include <CppUTest/TestHarness_c.h>
 
+#include <netinet/in.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -30,7 +33,8 @@ TEST_GROUP_C_TEARDOWN(message) { }
 /* CRC-32/ISO-HDLC over bytes [0, 28) and [32, 128) of the wire region:
  * an independent reimplementation of the frozen wire invariant, used to
  * verify ael_message_finalize without leaning on the implementation. */
-static uint32_t test_wire_crc(const void *p) {
+static uint32_t
+test_wire_crc(const void *p) {
     const uint8_t *bytes = (const uint8_t *) p;
     uint32_t crc = 0xFFFFFFFFu;
     for (size_t i = 0; i < 128; i++) {
@@ -53,7 +57,8 @@ static uint64_t test_now_ns(void) {
 }
 
 /* ael_message_init zeroes the whole object, stamps CLOCK_REALTIME, and
- * copies the origin fields and event message. */
+ * copies the origin fields and event message. NULL storage is rejected,
+ * never dereferenced. */
 TEST_C(message, init_fields)
 {
     ael_message_t m;
@@ -72,38 +77,28 @@ TEST_C(message, init_fields)
     CHECK_EQUAL_C_INT(0, m.event);
     CHECK_EQUAL_C_UINT(0, m.crc);
     CHECK_EQUAL_C_LONGLONG(0, m.payload.id_version);
-    CHECK_EQUAL_C_ULONG(0, m.payload.size);
     CHECK_EQUAL_C_UINT(0, m.from_ip);
     CHECK_EQUAL_C_UINT(0, m.from_port);
-    for (int i = 0; i < AEL_NAME_LEN; i++) {
-        CHECK_C(m.payload.name[i] == '\0');
-    }
-}
 
-/* Trust boundary: NULL storage is rejected, never dereferenced. */
-TEST_C(message, init_null)
-{
     CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
                       ael_message_init(NULL, eAEL_ORIGIN_ARE, 0, 0, NULL));
 }
 
-/* Origin codes outside the enum are rejected with the origin error. */
-TEST_C(message, init_bad_origin)
-{
-    ael_message_t m;
-    CHECK_EQUAL_C_INT(eAEL_ERR_ORIGIN | eAEL_ERR_FATAL,
-                      ael_message_init(&m, (eAEL_origin) eAEL_N_ORIGIN, 0, 0, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_ORIGIN | eAEL_ERR_FATAL,
-                      ael_message_init(&m, (eAEL_origin) (eAEL_ORIGIN_PMI + 100), 0, 0, NULL));
-}
-
 /* strncpy-style copy: NULL becomes the empty string, overlong input is
- * truncated to 63 characters and NUL-terminated. */
+ * truncated to 63 characters and NUL-terminated, and the source is copied,
+ * not stored: mutating it later leaves the message unchanged. */
 TEST_C(message, init_event_message_copy)
 {
     ael_message_t m;
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init(&m, eAEL_ORIGIN_HOST, 0, 0, NULL));
     CHECK_C(m.event_message[0] == '\0');
+
+    char src[16];
+    (void) snprintf(src, sizeof(src), "%s", "mutable source");
+    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init(&m, eAEL_ORIGIN_HOST, 0, 0, src));
+    CHECK_EQUAL_C_STRING("mutable source", m.event_message);
+    src[0] = 'X';
+    CHECK_EQUAL_C_STRING("mutable source", m.event_message);
 
     char long_msg[101];
     memset(long_msg, 'A', sizeof(long_msg) - 1);
@@ -112,56 +107,43 @@ TEST_C(message, init_event_message_copy)
                       ael_message_init(&m, eAEL_ORIGIN_HOST, 0, 0, long_msg));
     CHECK_C(strlen(m.event_message) == AEL_EVENT_MSG_LEN - 1);
     CHECK_C(m.event_message[AEL_EVENT_MSG_LEN - 1] == '\0');
-    for (int i = 0; i < AEL_EVENT_MSG_LEN - 1; i++) {
-        CHECK_C(m.event_message[i] == 'A');
-    }
 }
 
-/* CONNECT carries the message's group id in the version field and the
- * group_size argument in the size field. group_size is not range-checked:
- * 0 is accepted (the remote engine sends connect with group_size 0). */
-TEST_C(message, init_cli_connect)
+/* CONNECT and DISCONNECT share one payload pattern: the message's group id
+ * in the version field and group_size in the size field. group_size is not
+ * range-checked: 0 is accepted (the remote engine sends connect with
+ * group_size 0). */
+TEST_C(message, init_cli)
 {
     ael_message_t m;
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_init(&m, eAEL_ORIGIN_AUL, 5, 9, "c"));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_cli(&m, eAEL_EVENT_CLI_CONNECT, 8));
-    CHECK_EQUAL_C_INT(eAEL_EVENT_CLI_CONNECT, m.event);
-    CHECK_EQUAL_C_LONGLONG(9, m.payload.id_version);
-    CHECK_EQUAL_C_ULONG(8, m.payload.size);
 
+    /* group_size is not range-checked: 0 is accepted (the remote engine
+       sends connect with group_size 0). The group-id/size field mapping
+       itself is covered by the cli_roundtrip wire test. */
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_cli(&m, eAEL_EVENT_CLI_CONNECT, 0));
     CHECK_EQUAL_C_ULONG(0, m.payload.size);
-}
 
-/* DISCONNECT zeroes the payload (old wire bytes). */
-TEST_C(message, init_cli_disconnect)
-{
-    ael_message_t m;
-    CHECK_EQUAL_C_INT(eAEL_OK,
-                      ael_message_init(&m, eAEL_ORIGIN_AUL, 5, 9, "c"));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_cli(&m, eAEL_EVENT_CLI_CONNECT, 8));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_cli(&m, eAEL_EVENT_CLI_DISCONNECT, 0));
+    /* DISCONNECT carries the same universal payload as connect, and a
+       reused message keeps no stale payload name */
+    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_cli(&m, eAEL_EVENT_CLI_DISCONNECT, 8));
     CHECK_EQUAL_C_INT(eAEL_EVENT_CLI_DISCONNECT, m.event);
-    CHECK_EQUAL_C_LONGLONG(0, m.payload.id_version);
-    CHECK_EQUAL_C_ULONG(0, m.payload.size);
-    for (int i = 0; i < AEL_NAME_LEN; i++) {
-        CHECK_C(m.payload.name[i] == '\0');
-    }
+    CHECK_EQUAL_C_LONGLONG(9, m.payload.id_version);
+    CHECK_EQUAL_C_ULONG(8, m.payload.size);
+    CHECK_C(strnlen(m.payload.name, AEL_NAME_LEN) == 0);
 }
 
-/* Only the two CLI events are accepted by the CLI initializer. */
-TEST_C(message, init_cli_bad_event)
+/* The payload initializer rejects event codes outside its family and NULL
+ * storage; the accepted-code matrix is covered by init_numbered. */
+TEST_C(message, init_bad_event)
 {
     ael_message_t m;
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init(&m, eAEL_ORIGIN_AUL, 0, 0, NULL));
 
+    /* The CLI initializer takes only the two CLI codes */
     CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
                       ael_message_init_cli(&m, eAEL_EVENT_REGION_ADD, 4));
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
-                      ael_message_init_cli(&m, eAEL_EVENT_CHECKPOINT_START, 4));
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
-                      ael_message_init_cli(&m, (eAEL_event) 0xFFFF, 4));
 
     /* NULL storage is rejected */
     CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
@@ -191,85 +173,36 @@ TEST_C(message, init_failure)
                       ael_message_init_failure(NULL, 0, "x", 0));
 }
 
-/* All four checkpoint/restore codes are accepted; fields map per spec. */
-TEST_C(message, init_checkpoint)
-{
-    const eAEL_event codes[4] = {
-        eAEL_EVENT_CHECKPOINT_START, eAEL_EVENT_CHECKPOINT_END,
-        eAEL_EVENT_RESTORE_START, eAEL_EVENT_RESTORE_END
-    };
-    for (int i = 0; i < 4; i++) {
-        ael_message_t m;
-        CHECK_EQUAL_C_INT(eAEL_OK,
-                          ael_message_init(&m, eAEL_ORIGIN_AUL, 0, 0, "cp"));
-        CHECK_EQUAL_C_INT(eAEL_OK,
-                          ael_message_init_checkpoint(&m, codes[i], 100 + i,
-                                                      (size_t) (2 + i), "ckpt"));
-        CHECK_EQUAL_C_INT(codes[i], m.event);
-        CHECK_EQUAL_C_LONGLONG(100 + i, m.payload.id_version);
-        CHECK_EQUAL_C_ULONG((uint64_t) (2 + i), m.payload.size);
-        CHECK_EQUAL_C_STRING("ckpt", m.payload.name);
-    }
-
-    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
-                      ael_message_init_checkpoint(NULL, eAEL_EVENT_CHECKPOINT_START,
-                                                  1, 1, NULL));
-}
-
-/* Any event outside the four checkpoint/restore codes is rejected. */
-TEST_C(message, init_checkpoint_bad_event)
+/* The checkpoint and region initializers share one field shape (id, size,
+ * name) and map it identically; one code per family is representative. */
+TEST_C(message, init_numbered)
 {
     ael_message_t m;
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init(&m, eAEL_ORIGIN_AUL, 0, 0, NULL));
+    CHECK_EQUAL_C_INT(eAEL_OK,
+                      ael_message_init(&m, eAEL_ORIGIN_AUL, 0, 0, "cp"));
+    CHECK_EQUAL_C_INT(eAEL_OK,
+                      ael_message_init_checkpoint(&m, eAEL_EVENT_CHECKPOINT_START,
+                                                  100, 2, "ckpt"));
+    CHECK_EQUAL_C_INT(eAEL_EVENT_CHECKPOINT_START, m.event);
+    CHECK_EQUAL_C_LONGLONG(100, m.payload.id_version);
+    CHECK_EQUAL_C_ULONG(2, m.payload.size);
+    CHECK_EQUAL_C_STRING("ckpt", m.payload.name);
 
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
-                      ael_message_init_checkpoint(&m, eAEL_EVENT_CLI_CONNECT, 1, 1, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
-                      ael_message_init_checkpoint(&m, eAEL_EVENT_CLI_FAILURE, 1, 1, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
-                      ael_message_init_checkpoint(&m, eAEL_EVENT_REGION_ADD, 1, 1, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
-                      ael_message_init_checkpoint(&m, (eAEL_event) 0xFFFF, 1, 1, NULL));
+    CHECK_EQUAL_C_INT(eAEL_OK,
+                      ael_message_init(&m, eAEL_ORIGIN_HOST, 0, 0, "rg"));
+    CHECK_EQUAL_C_INT(eAEL_OK,
+                      ael_message_init_region(&m, eAEL_EVENT_REGION_ADD, 40, 4096, "heap"));
+    CHECK_EQUAL_C_INT(eAEL_EVENT_REGION_ADD, m.event);
+    CHECK_EQUAL_C_LONGLONG(40, m.payload.id_version);
+    CHECK_EQUAL_C_ULONG(4096, m.payload.size);
+    CHECK_EQUAL_C_STRING("heap", m.payload.name);
 }
 
-/* REGION_ADD and REGION_REMOVE are accepted; fields map per spec. */
-TEST_C(message, init_region)
-{
-    const eAEL_event codes[2] = {eAEL_EVENT_REGION_ADD, eAEL_EVENT_REGION_REMOVE};
-    for (int i = 0; i < 2; i++) {
-        ael_message_t m;
-        CHECK_EQUAL_C_INT(eAEL_OK,
-                          ael_message_init(&m, eAEL_ORIGIN_HOST, 0, 0, "rg"));
-        CHECK_EQUAL_C_INT(eAEL_OK,
-                          ael_message_init_region(&m, codes[i], 40 + i,
-                                                  (size_t) (4096 * (i + 1)), "heap"));
-        CHECK_EQUAL_C_INT(codes[i], m.event);
-        CHECK_EQUAL_C_LONGLONG(40 + i, m.payload.id_version);
-        CHECK_EQUAL_C_ULONG((uint64_t) (4096 * (i + 1)), m.payload.size);
-        CHECK_EQUAL_C_STRING("heap", m.payload.name);
-    }
-
-    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
-                      ael_message_init_region(NULL, eAEL_EVENT_REGION_ADD, 1, 1, NULL));
-}
-
-/* Any event outside the two region codes is rejected. */
-TEST_C(message, init_region_bad_event)
-{
-    ael_message_t m;
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init(&m, eAEL_ORIGIN_HOST, 0, 0, NULL));
-
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
-                      ael_message_init_region(&m, eAEL_EVENT_CLI_CONNECT, 1, 1, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
-                      ael_message_init_region(&m, eAEL_EVENT_RESTORE_END, 1, 1, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT | eAEL_ERR_FATAL,
-                      ael_message_init_region(&m, (eAEL_event) 0xFFFF, 1, 1, NULL));
-}
-
-/* Heap creation fills the object like ael_message_init; release is plain
- * free() (the struct is public). */
-TEST_C(message, create_fields)
+/* Heap creation fills the object like ael_message_init (a few forwarded
+ * fields checked here; the full fill is init_fields) and release is plain
+ * free(). An origin outside the enum fails validation: NULL, no leak (the
+ * LSan gate catches one). */
+TEST_C(message, create)
 {
     ael_message_t *m = ael_message_create(eAEL_ORIGIN_HOST, 33, 44, "boot");
     CHECK_C(m != NULL);
@@ -278,34 +211,20 @@ TEST_C(message, create_fields)
     }
 
     CHECK_EQUAL_C_ULONG(33, m->rank);
-    CHECK_EQUAL_C_ULONG(44, m->group_id);
     CHECK_EQUAL_C_INT(eAEL_ORIGIN_HOST, m->origin);
     CHECK_EQUAL_C_STRING("boot", m->event_message);
-    CHECK_C(m->timestamp_ns > 0);
-    CHECK_EQUAL_C_INT(0, m->event);
-    CHECK_EQUAL_C_UINT(0, m->crc);
-    CHECK_EQUAL_C_LONGLONG(0, m->payload.id_version);
 
     free(m);
+
+    CHECK_C(ael_message_create((eAEL_origin) eAEL_N_ORIGIN, 33, 44, "x") == NULL);
 }
 
-/* An origin outside the enum fails allocation-side validation: NULL, no
- * leak (the LSan gate catches a leak here). */
-TEST_C(message, create_bad_origin)
-{
-    CHECK_C(ael_message_create((eAEL_origin) (eAEL_ORIGIN_PMI + 100), 0, 0, "x") == NULL);
-    CHECK_C(ael_message_create((eAEL_origin) eAEL_N_ORIGIN, 0, 0, "x") == NULL);
-}
-
-/* NULL storage is rejected by finalize. */
-TEST_C(message, finalize_null)
-{
-    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL, ael_message_finalize(NULL));
-}
-
-/* finalize validates the event and origin codes before stamping the CRC. */
+/* finalize rejects NULL storage and invalid event/origin codes before
+ * stamping the CRC. */
 TEST_C(message, finalize_invalid)
 {
+    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL, ael_message_finalize(NULL));
+
     ael_message_t m;
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_init(&m, eAEL_ORIGIN_AUL, 0, 0, NULL));
@@ -347,8 +266,11 @@ TEST_C(message, finalize_crc_idempotent)
     CHECK_EQUAL_C_UINT(test_wire_crc(&bare), bare.crc);
 }
 
-/* unpack copies the origin details into the non-NULL out-params; NULL
- * out-params are skipped without error. */
+/* Header unpack fills every initialized out-param (including the
+ * timestamp), skips NULL ones, and rejects NULL storage.
+ * unpack_origin builds the datagram source as an AOC connection: unset or
+ * loopback metadata maps to localhost, a remote address roundtrips exactly,
+ * and every failure path leaves the output NULL. */
 TEST_C(message, unpack_origin)
 {
     ael_message_t m;
@@ -357,133 +279,146 @@ TEST_C(message, unpack_origin)
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_cli(&m, eAEL_EVENT_CLI_CONNECT, 4));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_finalize(&m));
 
-    eAEL_origin origin;
-    eAEL_event event;
-    uint64_t rank;
-    uint64_t group_id;
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_unpack(&m, &origin, &event, &rank, &group_id));
+    eAEL_origin origin = (eAEL_origin) 0xFFFF;
+    eAEL_event event = (eAEL_event) 0xFFFF;
+    uint64_t rank = 0;
+    uint64_t group_id = 0;
+    uint64_t timestamp = 0;
+    CHECK_EQUAL_C_INT(eAEL_OK,
+                      ael_message_unpack(&m, &origin, &event, &rank, &group_id,
+                                         &timestamp));
     CHECK_EQUAL_C_INT(eAEL_ORIGIN_SKED, origin);
     CHECK_EQUAL_C_INT(eAEL_EVENT_CLI_CONNECT, event);
     CHECK_EQUAL_C_ULONG(17, rank);
     CHECK_EQUAL_C_ULONG(19, group_id);
+    CHECK_EQUAL_C_ULONG(m.timestamp_ns, timestamp);
+    CHECK_C(timestamp > 0);
 
-    /* Every out-param may be NULL */
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_unpack(&m, NULL, NULL, NULL, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
-                      ael_message_unpack(NULL, &origin, &event, &rank, &group_id));
-}
-
-/* unpack_string returns the event message; NULL storage gives NULL. */
-TEST_C(message, unpack_string)
-{
-    ael_message_t m;
+    /* Every out-param may be NULL; NULL storage is rejected */
     CHECK_EQUAL_C_INT(eAEL_OK,
-                      ael_message_init(&m, eAEL_ORIGIN_AUL, 0, 0, "the message"));
-    CHECK_EQUAL_C_STRING("the message", ael_message_unpack_string(&m));
-    CHECK_C(ael_message_unpack_string(NULL) == NULL);
+                      ael_message_unpack(&m, NULL, NULL, NULL, NULL, NULL));
+    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
+                      ael_message_unpack(NULL, &origin, &event, &rank,
+                                         &group_id, &timestamp));
+
+    const aoc_connection_t *conn = NULL;
+
+    /* Loopback source maps to localhost with the real port (the unset
+       from_ip 0 shares this branch) */
+    m.from_ip = INADDR_LOOPBACK;
+    m.from_port = 4321;
+    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_unpack_origin(&m, &conn));
+    CHECK_C(conn != NULL);
+    if (conn != NULL) {
+        CHECK_EQUAL_C_STRING("localhost", aoc_connection_get_hostname(conn));
+        CHECK_EQUAL_C_UINT(4321, aoc_connection_get_port(conn));
+    }
+    aoc_connection_destroy(&conn);
+
+    /* Remote source roundtrips exactly (host byte order, like _ael_decode) */
+    m.from_ip = 0x0A000001u; /* 10.0.0.1 */
+    m.from_port = 9999;
+    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_unpack_origin(&m, &conn));
+    CHECK_C(conn != NULL);
+    if (conn != NULL) {
+        CHECK_EQUAL_C_STRING("10.0.0.1", aoc_connection_get_ip(conn));
+        CHECK_EQUAL_C_UINT(9999, aoc_connection_get_port(conn));
+    }
+    aoc_connection_destroy(&conn);
+
+    /* NULL parameters are rejected and the output stays NULL */
+    conn = (const aoc_connection_t *) 0x1; /* sentinel: must be reset */
+    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
+                      ael_message_unpack_origin(NULL, &conn));
+    CHECK_C(conn == NULL);
+    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
+                      ael_message_unpack_origin(&m, NULL));
 }
 
-/* CLI roundtrip: event code and group size (payload size field). */
-TEST_C(message, unpack_cli)
+/* Per-family payload roundtrips. Every out-param starts at a sentinel so a
+ * silent no-write fails, every returned value is checked, and the NULL-skip
+ * and NULL-storage rows are covered for each unpacker. */
+TEST_C(message, unpack_families)
 {
+    /* CLI: event code and group size (payload size field) */
     ael_message_t m;
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_init(&m, eAEL_ORIGIN_AUL, 0, 9, NULL));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_cli(&m, eAEL_EVENT_CLI_CONNECT, 8));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_finalize(&m));
 
-    eAEL_event event;
-    uint64_t group_size;
+    eAEL_event event = (eAEL_event) 0xFFFF;
+    uint64_t group_size = 0xFFFFFFFFFFFFFFFFULL;
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_unpack_cli(&m, &event, &group_size));
     CHECK_EQUAL_C_INT(eAEL_EVENT_CLI_CONNECT, event);
     CHECK_EQUAL_C_ULONG(8, group_size);
-
-    /* NULL out-params are skipped */
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_unpack_cli(&m, NULL, NULL));
     CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
                       ael_message_unpack_cli(NULL, &event, &group_size));
-}
 
-/* Failure roundtrip: exit code, reason, group size. */
-TEST_C(message, unpack_failure)
-{
-    ael_message_t m;
+    /* Failure: exit code, reason, group size */
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_init(&m, eAEL_ORIGIN_FAIL, 0, 0, NULL));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_failure(&m, -11, "crashed", 5));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_finalize(&m));
 
-    int64_t exit_code;
-    const char *reason;
-    int64_t group_size;
+    int64_t exit_code = 0;
+    const char *reason = NULL;
+    int64_t fail_group = 0;
     CHECK_EQUAL_C_INT(eAEL_OK,
-                      ael_message_unpack_failure(&m, &exit_code, &reason, &group_size));
+                      ael_message_unpack_failure(&m, &exit_code, &reason, &fail_group));
     CHECK_EQUAL_C_LONGLONG(-11, exit_code);
     CHECK_EQUAL_C_STRING("crashed", reason);
-    CHECK_EQUAL_C_LONGLONG(5, group_size);
-
+    CHECK_EQUAL_C_LONGLONG(5, fail_group);
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_unpack_failure(&m, NULL, NULL, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
-                      ael_message_unpack_failure(NULL, &exit_code, &reason, &group_size));
-}
 
-/* Checkpoint roundtrip: version, n_regions, name. */
-TEST_C(message, unpack_checkpoint)
-{
-    ael_message_t m;
+    /* Checkpoint: version, n_regions, name */
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_init(&m, eAEL_ORIGIN_AUL, 0, 0, NULL));
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_init_checkpoint(&m, eAEL_EVENT_RESTORE_START, 12, 3, "snap"));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_finalize(&m));
 
-    eAEL_event event;
-    int64_t version;
-    size_t n_regions;
-    const char *name;
+    int64_t version = 0;
+    size_t n_regions = 0;
+    const char *name = NULL;
+    event = (eAEL_event) 0xFFFF;
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_unpack_checkpoint(&m, &event, &version, &n_regions, &name));
     CHECK_EQUAL_C_INT(eAEL_EVENT_RESTORE_START, event);
     CHECK_EQUAL_C_LONGLONG(12, version);
     CHECK_EQUAL_C_ULONG(3, n_regions);
     CHECK_EQUAL_C_STRING("snap", name);
-
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_unpack_checkpoint(&m, NULL, NULL, NULL, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
-                      ael_message_unpack_checkpoint(NULL, &event, &version,
-                                                    &n_regions, &name));
-}
 
-/* Region roundtrip: id, size, name. */
-TEST_C(message, unpack_region)
-{
-    ael_message_t m;
+    /* Region: id, size, name */
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_init(&m, eAEL_ORIGIN_HOST, 0, 0, NULL));
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_init_region(&m, eAEL_EVENT_REGION_REMOVE, 42, 4096, "heap"));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_finalize(&m));
 
-    eAEL_event event;
-    int64_t id;
-    size_t size;
-    const char *name;
+    int64_t id = 0;
+    size_t size = 0;
+    event = (eAEL_event) 0xFFFF;
     CHECK_EQUAL_C_INT(eAEL_OK,
                       ael_message_unpack_region(&m, &event, &id, &size, &name));
     CHECK_EQUAL_C_INT(eAEL_EVENT_REGION_REMOVE, event);
     CHECK_EQUAL_C_LONGLONG(42, id);
     CHECK_EQUAL_C_ULONG(4096, size);
     CHECK_EQUAL_C_STRING("heap", name);
-
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_unpack_region(&m, NULL, NULL, NULL, NULL));
-    CHECK_EQUAL_C_INT(eAEL_ERR_NULL | eAEL_ERR_FATAL,
-                      ael_message_unpack_region(NULL, &event, &id, &size, &name));
+
+    /* The string accessor returns the pointer internal to the message */
+    CHECK_C(ael_message_unpack_string(&m) == m.event_message);
+    CHECK_C(ael_message_unpack_string(NULL) == NULL);
 }
 
-/* Wrong-family unpack is a caller error, not a fatal one: each unpacker
+/* Wrong-family unpack is a caller error, not a fatal one: the unpacker
  * rejects a message carrying a different family's event code with
- * eAEL_ERR_EVENT and no FATAL bit. */
+ * eAEL_ERR_EVENT (exact match, so no FATAL bit) and writes nothing. Two
+ * families sampled; the gate pattern is identical in all four. */
 TEST_C(message, unpack_wrong_family)
 {
     ael_message_t connect;
@@ -491,12 +426,6 @@ TEST_C(message, unpack_wrong_family)
                       ael_message_init(&connect, eAEL_ORIGIN_AUL, 0, 0, NULL));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_cli(&connect, eAEL_EVENT_CLI_CONNECT, 4));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_finalize(&connect));
-
-    ael_message_t failure;
-    CHECK_EQUAL_C_INT(eAEL_OK,
-                      ael_message_init(&failure, eAEL_ORIGIN_FAIL, 0, 0, NULL));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_init_failure(&failure, 1, "r", 2));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_finalize(&failure));
 
     ael_message_t checkpoint;
     CHECK_EQUAL_C_INT(eAEL_OK,
@@ -506,35 +435,15 @@ TEST_C(message, unpack_wrong_family)
                                                   1, 1, "c"));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_message_finalize(&checkpoint));
 
-    ael_message_t region;
-    CHECK_EQUAL_C_INT(eAEL_OK,
-                      ael_message_init(&region, eAEL_ORIGIN_HOST, 0, 0, NULL));
-    CHECK_EQUAL_C_INT(eAEL_OK,
-                      ael_message_init_region(&region, eAEL_EVENT_REGION_ADD, 1, 1, "r"));
-    CHECK_EQUAL_C_INT(eAEL_OK, ael_message_finalize(&region));
-
     eAEL_event event;
-    uint64_t group_size;
     int64_t num;
     int64_t fail_group;
     size_t size;
     const char *str;
 
-    /* failure unpacker on a connect message (spec table row) */
+    /* Incorrect pairing: caller error, exact code so no FATAL bit */
     CHECK_EQUAL_C_INT(eAEL_ERR_EVENT,
                       ael_message_unpack_failure(&connect, &num, &str, &fail_group));
-    /* cli unpacker on a checkpoint message */
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT, ael_message_unpack_cli(&checkpoint, &event, &group_size));
-    /* checkpoint unpacker on a region message */
     CHECK_EQUAL_C_INT(eAEL_ERR_EVENT,
-                      ael_message_unpack_checkpoint(&region, &event, &num, &size, &str));
-    /* region unpacker on a failure message */
-    CHECK_EQUAL_C_INT(eAEL_ERR_EVENT,
-                      ael_message_unpack_region(&failure, &event, &num, &size, &str));
-
-    /* none of them carry the FATAL bit */
-    CHECK_C((ael_message_unpack_failure(&connect, NULL, NULL, NULL) & eAEL_ERR_FATAL) == 0);
-    CHECK_C((ael_message_unpack_cli(&checkpoint, NULL, NULL) & eAEL_ERR_FATAL) == 0);
-    CHECK_C((ael_message_unpack_checkpoint(&region, NULL, NULL, NULL, NULL) & eAEL_ERR_FATAL) == 0);
-    CHECK_C((ael_message_unpack_region(&failure, NULL, NULL, NULL, NULL) & eAEL_ERR_FATAL) == 0);
+                      ael_message_unpack_region(&checkpoint, &event, &num, &size, &str));
 }

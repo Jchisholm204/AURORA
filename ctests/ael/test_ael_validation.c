@@ -5,7 +5,7 @@
  * @brief AEL hostile-datagram validation tests on loopback: raw 128-byte
  *        packets built with the internal _ael_packet_* helpers, corrupted
  *        size/CRC/event/origin rejected with the exact error code, the
- *        caller's message left untouched, the validation order pinned, and
+ *        validation order pinned, string termination on the decode side, and
  *        the socket proven usable after every rejection.
  * @version 0.1
  * @date Created: 2026-12-11
@@ -146,8 +146,9 @@ TEST_C(validation, wrong_size)
 }
 
 /* Correct size but corrupted payload after the CRC was stamped: rejected
- * with eAEL_ERR_CRC. */
-TEST_C(validation, bad_crc)
+ * with eAEL_ERR_CRC. Valid CRC but event or origin codes outside the enum:
+ * rejected with the matching code error. */
+TEST_C(validation, bad_codes)
 {
     ael_val_ctx_t c;
     CHECK_C(ael_val_ctx_new(&c));
@@ -160,38 +161,11 @@ TEST_C(validation, bad_crc)
     pkt.event_message[0] ^= 0xFF; /* breaks the stamped CRC */
     ael_val_expect_reject(&c, &pkt, sizeof(pkt), eAEL_ERR_CRC);
 
-    ael_val_ctx_free(&c);
-}
-
-/* Valid CRC but an event code outside the enum: rejected with
- * eAEL_ERR_EVENT. */
-TEST_C(validation, bad_event)
-{
-    ael_val_ctx_t c;
-    CHECK_C(ael_val_ctx_new(&c));
-    if (c.tx_fd < 0) {
-        return;
-    }
-
     /* Bad event stamped before finalize so the CRC itself is valid */
-    ael_packet_t pkt;
     ael_val_build(&pkt, (eAEL_event) eAEL_N_EVENT, eAEL_ORIGIN_HOST);
     ael_val_expect_reject(&c, &pkt, sizeof(pkt), eAEL_ERR_EVENT);
 
-    ael_val_ctx_free(&c);
-}
-
-/* Valid CRC and event but an origin code outside the enum: rejected with
- * eAEL_ERR_ORIGIN. */
-TEST_C(validation, bad_origin)
-{
-    ael_val_ctx_t c;
-    CHECK_C(ael_val_ctx_new(&c));
-    if (c.tx_fd < 0) {
-        return;
-    }
-
-    ael_packet_t pkt;
+    /* Bad origin with a valid event and CRC */
     ael_val_build(&pkt, eAEL_EVENT_REGION_ADD, (eAEL_origin) eAEL_N_ORIGIN);
     ael_val_expect_reject(&c, &pkt, sizeof(pkt), eAEL_ERR_ORIGIN);
 
@@ -223,9 +197,10 @@ TEST_C(validation, validation_order)
     ael_val_ctx_free(&c);
 }
 
-/* Fully filled (unterminated) string fields are force-terminated on
- * decode, never handed back as open buffers. */
-TEST_C(validation, force_terminate_strings)
+/* String boundaries on the decode side: fully filled (unterminated) fields
+ * are force-terminated, never handed back as open buffers; empty fields
+ * decode as empty, not garbage. */
+TEST_C(validation, string_handling)
 {
     ael_val_ctx_t c;
     CHECK_C(ael_val_ctx_new(&c));
@@ -233,6 +208,7 @@ TEST_C(validation, force_terminate_strings)
         return;
     }
 
+    /* Fully filled strings are force-terminated on decode */
     ael_packet_t pkt;
     ael_val_build(&pkt, eAEL_EVENT_REGION_ADD, eAEL_ORIGIN_HOST);
     memset(pkt.payload.name, 'A', AEL_NAME_LEN);
@@ -249,27 +225,13 @@ TEST_C(validation, force_terminate_strings)
                 AEL_EVENT_MSG_LEN - 1);
     CHECK_C(msg.event_message[AEL_EVENT_MSG_LEN - 1] == '\0');
 
-    ael_val_ctx_free(&c);
-}
-
-/* Empty string fields decode as empty, not garbage. */
-TEST_C(validation, empty_strings_ok)
-{
-    ael_val_ctx_t c;
-    CHECK_C(ael_val_ctx_new(&c));
-    if (c.tx_fd < 0) {
-        return;
-    }
-
-    ael_packet_t pkt;
+    /* Empty string fields decode as empty, not garbage */
     ael_val_build(&pkt, eAEL_EVENT_CLI_CONNECT, eAEL_ORIGIN_AUL);
     memset(pkt.payload.name, 0, AEL_NAME_LEN);
     memset(pkt.event_message, 0, AEL_EVENT_MSG_LEN);
     _ael_packet_finalize(&pkt);
     ael_val_send(c.tx_fd, &pkt, sizeof(pkt));
     CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_wait(c.rx, 200));
-
-    ael_message_t msg;
     CHECK_EQUAL_C_INT(eAEL_OK, ael_recv_message(c.rx, &msg));
     CHECK_EQUAL_C_INT(eAEL_EVENT_CLI_CONNECT, msg.event);
     CHECK_C(msg.payload.name[0] == '\0');

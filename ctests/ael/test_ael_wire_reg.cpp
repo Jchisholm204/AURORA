@@ -7,7 +7,7 @@
  *        actual test from this translation unit (TestHarness_c.h pattern).
  * @version 0.1
  * @date Created: 2026-12-11
- * @modified Last Modified: 2026-12-11
+ * @modified Last Modified: 2026-12-12
  *
  * @copyright Copyright (c) 2026
  */
@@ -21,15 +21,9 @@ TEST_GROUP_C_WRAPPER(wire)
     TEST_GROUP_C_TEARDOWN_WRAPPER(wire)
 };
 
-TEST_C_WRAPPER(wire, connect_roundtrip)
+TEST_C_WRAPPER(wire, cli_roundtrip)
 TEST_C_WRAPPER(wire, check_wait_recv)
-TEST_C_WRAPPER(wire, disconnect_roundtrip)
 TEST_C_WRAPPER(wire, failure_roundtrip)
-TEST_C_WRAPPER(wire, checkpoint_roundtrip)
-TEST_C_WRAPPER(wire, region_roundtrip)
-TEST_C_WRAPPER(wire, send_message_roundtrip)
-TEST_C_WRAPPER(wire, multi_drain)
-TEST_C_WRAPPER(wire, recv_wait_timeout)
-TEST_C_WRAPPER(wire, recv_message_untouched_on_timeout)
+TEST_C_WRAPPER(wire, payload_roundtrip)
 TEST_C_WRAPPER(wire, null_args)
 TEST_C_WRAPPER(wire, recipient_errors)
