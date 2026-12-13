@@ -7,7 +7,7 @@
  * @author Qwen4-35B-A3B-GGUF OpenCode Free
  * @brief AURORA Log Grouper public API: instance, queries, and message
  *        processing
- * @version 0.4
+ * @version 0.6
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
  *
@@ -25,6 +25,24 @@
 #include <stdlib.h>
 
 /**
+ * @brief The member endpoint numbers a connection stores
+ *
+ * The ip string is converted to a host order number, the form the member
+ * records use; a connection without an ip yields 0.
+ */
+static void _alg_endpoint(const aoc_connection_t *pConnection, uint32_t *pIp,
+                          uint16_t *pPort) {
+    assert(pConnection != NULL);
+    *pIp = 0;
+    *pPort = aoc_connection_get_port(pConnection);
+    const char *ip_str = aoc_connection_get_ip(pConnection);
+    if (ip_str) {
+        (void) inet_pton(AF_INET, ip_str, pIp);
+        *pIp = ntohl(*pIp);
+    }
+}
+
+/**
  * @brief Resolve a query payload_id to a tracker key
  *
  * Lifecycle events always key on 0 and ignore the payload_id. A negative
@@ -37,7 +55,7 @@ static bool _alg_resolve_key(const struct alg_group *pGroup, eAEL_event event,
     assert(pGroup != NULL);
     assert(pKey != NULL);
 
-    if (_alg_event_is_lifecycle(event)) {
+    if (ALG_EVENT_IS_LIFECYCLE(event)) {
         *pKey = 0;
         return true;
     }
@@ -166,8 +184,8 @@ bool alg_completed_any(alg_hndl *pHndl, eAEL_origin origin, uint64_t group_id,
 
 bool alg_has_member(alg_hndl *pHndl, eAEL_origin origin, uint64_t group_id,
                     eAEL_event event_type, int64_t payload_id, uint64_t rank,
-                    uint32_t ip, uint16_t port) {
-    if (!pHndl) {
+                    const aoc_connection_t *pMember) {
+    if (!pHndl || !pMember) {
         log_error("NULL Parameter");
         return false;
     }
@@ -183,6 +201,10 @@ bool alg_has_member(alg_hndl *pHndl, eAEL_origin origin, uint64_t group_id,
     }
     const struct alg_tracker *pTracker =
         _alg_lookup_tracker(pGroup, event_type, key);
+
+    uint32_t ip;
+    uint16_t port;
+    _alg_endpoint(pMember, &ip, &port);
     return _alg_has_member(pTracker, rank, ip, port);
 }
 
@@ -280,12 +302,7 @@ eAEL_error alg_process_msg(alg_hndl *pHndl, ael_message_t *pMessage) {
     if (origin_rc != eAEL_OK) {
         return origin_rc;
     }
-    src_port = aoc_connection_get_port(pSource);
-    const char *ip_str = aoc_connection_get_ip(pSource);
-    if (ip_str) {
-        (void) inet_pton(AF_INET, ip_str, &src_ip);
-        src_ip = ntohl(src_ip);
-    }
+    _alg_endpoint(pSource, &src_ip, &src_port);
     aoc_connection_destroy(&pSource);
 
     return _alg_process(pHndl, origin, rank, group_id, event, payload_id,

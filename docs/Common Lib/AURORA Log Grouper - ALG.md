@@ -95,13 +95,13 @@ size_t alg_completed(alg_hndl *pHndl,  eAEL_origin, uint64_t group_id, eAEL_even
 	- The group origin to target (ARE, AUL, PMI, Host, SmartNIC, ...)
 	- The event type to check completion of
 	- The expected [[AURORA External Logger - AEL#Initialize Event (Message) Payload|AEL Payload ID]] (region id, checkpoint version, ...) or a negative number for the latest recorded payload ID (assuming larger numbers are more recent)
-	- The member rank, sending IP, and sending port
+	- The member rank and its sending connection (`aoc_connection_t`)
 - Returns:
 	- True if the member is recorded for the event
-	- False if the passed handle was `NULL`, the group does not exist, or the event has no members (a run reset clears the previous run's members)
+	- False if the passed handle or member connection was `NULL`, the group does not exist, or the event has no members (a run reset clears the previous run's members)
 
 ```c
-bool alg_has_member(alg_hndl *pHndl,  eAEL_origin, uint64_t group_id, eAEL_event event_type, int64_t payload_id, uint64_t rank, uint32_t ip, uint16_t port);
+bool alg_has_member(alg_hndl *pHndl, eAEL_origin origin, uint64_t group_id, eAEL_event event_type, int64_t payload_id, uint64_t rank, const aoc_connection_t *pMember);
 ```
 
 ## Event Processing

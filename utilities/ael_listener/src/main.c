@@ -4,7 +4,7 @@
  * @author Claude Opus 5.5 (claude-opus-5-5) Claude Code
  * @author Qwen4-35B-A3B OpenCode Free
  * @brief AEL aggregate listener: logs AEL events to stdout and a CSV
- * @version 0.3
+ * @version 0.5
  * @date Created: 2026-11-03
  * @modified Last Modified: 2026-12-12
  *
@@ -23,7 +23,6 @@
 #include "listener_names.h"
 #include "log.h"
 
-#include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -120,7 +119,7 @@ static bool _rank_visible(eLISTENER_level level, eAEL_event event) {
         return true;
     }
     if (level == eLISTENER_LEVEL_LIGHT) {
-        return listener_event_is_lifecycle(event);
+        return ALG_EVENT_IS_LIFECYCLE(event);
     }
     return false;
 }
@@ -167,7 +166,7 @@ static void _log_group(alg_hndl *pHndl, ael_message_t *pMsg, bool duplicate,
     }
 
     char id[32] = "";
-    if (!listener_event_is_lifecycle(event)) {
+    if (!ALG_EVENT_IS_LIFECYCLE(event)) {
         (void) snprintf(id, sizeof(id), " id=%" PRId64, id_version);
     }
     uint64_t group_size = alg_group_size(pHndl, origin, group_id);
@@ -362,23 +361,16 @@ int main(int argc, char *argv[]) {
 
         /* Group tracking: check the duplicate before processing, because
          * processing adds the member. The identity matches ALG's: rank plus
-         * the datagram source endpoint, ip as a host order number */
+         * the datagram source connection */
         int64_t id_version = 0;
         (void) listener_msg_payload(&msg, &id_version, NULL, NULL);
-        uint32_t ip_u32 = 0;
-        uint16_t src_port = 0;
         const aoc_connection_t *pSource = NULL;
+        bool duplicate = false;
         if (ael_message_unpack_origin(&msg, &pSource) == eAEL_OK && pSource) {
-            src_port = aoc_connection_get_port(pSource);
-            const char *ip_str = aoc_connection_get_ip(pSource);
-            if (ip_str) {
-                (void) inet_pton(AF_INET, ip_str, &ip_u32);
-                ip_u32 = ntohl(ip_u32);
-            }
+            duplicate = alg_has_member(pHndl, origin, group_id, event,
+                                       id_version, rank, pSource);
             aoc_connection_destroy(&pSource);
         }
-        bool duplicate = alg_has_member(pHndl, origin, group_id, event,
-                                        id_version, rank, ip_u32, src_port);
         bool completed_before =
             alg_completed_all(pHndl, origin, group_id, event, id_version);
 

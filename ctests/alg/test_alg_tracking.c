@@ -9,7 +9,7 @@
  *        events, run reset after disconnect/failure, no reset on duplicate
  *        connect, origin separation, tracker cap drop, and NULL/unknown-input
  *        safety.
- * @version 0.3
+ * @version 0.4
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
  *
@@ -100,39 +100,53 @@ TEST_C(tracking, connect_basic) {
     alg_destroy_instance(&h);
 }
 
-// Member identity query: alg_has_member answers the (rank, ip, port)
+// Member identity query: alg_has_member answers the (rank, connection)
 // identity the counters use. A recorded member is true; the same rank from
 // a different endpoint, another member, an unknown group or event are
 // false. (A run reset clears the old members; see run_reset_disconnect.)
 TEST_C(tracking, has_member) {
     alg_hndl *h = alg_create_instance();
     CHECK_C(h != NULL);
-    if (!h) {
-        return;
+
+    const aoc_connection_t *c_1 = aoc_connection_create_ip("127.0.0.1", 40000);
+    const aoc_connection_t *c_2 = aoc_connection_create_ip("127.0.0.2", 40000);
+    const aoc_connection_t *c_3 = aoc_connection_create_ip("127.0.0.1", 40001);
+    CHECK_C(c_1 != NULL);
+    CHECK_C(c_2 != NULL);
+    CHECK_C(c_3 != NULL);
+
+    if (h && c_1 && c_2 && c_3) {
+        ael_message_t a = alg_test_msg(eAEL_ORIGIN_AUL, 7, 0, 0x7f000001, 40000,
+                                       eAEL_EVENT_CLI_CONNECT, 7, 2);
+        CHECK_EQUAL_C_INT(eAEL_OK, alg_process_msg(h, &a));
+
+        // The recorded member is found
+        CHECK_C(alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT, 0,
+                               0, c_1));
+
+        // Identity is (rank, connection): any part differing is another
+        // member
+        CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT,
+                                0, 0, c_2));
+        CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT,
+                                0, 0, c_3));
+        CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT,
+                                0, 1, c_1));
+
+        // Unknown group and event without members: false
+        CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 8, eAEL_EVENT_CLI_CONNECT,
+                                0, 0, c_1));
+        CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7,
+                                eAEL_EVENT_CHECKPOINT_END, 1, 0, c_1));
+
+        // A NULL member identifies nobody
+        CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT,
+                                0, 0, NULL));
     }
 
-    ael_message_t a = alg_test_msg(eAEL_ORIGIN_AUL, 7, 0, 0x7f000001, 40000,
-                                   eAEL_EVENT_CLI_CONNECT, 7, 2);
-    CHECK_EQUAL_C_INT(eAEL_OK, alg_process_msg(h, &a));
-
-    // The recorded member is found
-    CHECK_C(alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT, 0, 0,
-                           0x7f000001, 40000));
-
-    // Identity is (rank, ip, port): any part differing is another member
-    CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT, 0, 0,
-                            0x7f000002, 40000));
-    CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT, 0, 0,
-                            0x7f000001, 40001));
-    CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT, 0, 1,
-                            0x7f000001, 40000));
-
-    // Unknown group and event without members: false
-    CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 8, eAEL_EVENT_CLI_CONNECT, 0, 0,
-                            0x7f000001, 40000));
-    CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CHECKPOINT_END, 1,
-                            0, 0x7f000001, 40000));
-
+    aoc_connection_destroy(&c_1);
+    aoc_connection_destroy(&c_2);
+    aoc_connection_destroy(&c_3);
     alg_destroy_instance(&h);
 }
 
@@ -308,10 +322,16 @@ TEST_C(tracking, run_reset_disconnect) {
                                          eAEL_EVENT_CLI_FAILURE, 0));
     CHECK_EQUAL_C_ULONG(1, alg_completed(h, eAEL_ORIGIN_AUL, 7,
                                          eAEL_EVENT_CLI_CONNECT, 0));
+    const aoc_connection_t *c_d = aoc_connection_create_ip("127.0.0.1", 40000);
+    const aoc_connection_t *c_c = aoc_connection_create_ip("127.0.0.3", 40002);
+    CHECK_C(c_d != NULL);
+    CHECK_C(c_c != NULL);
     CHECK_C(alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT, 0, 0,
-                           0x7f000001, 40000));
+                           c_d));
     CHECK_C(!alg_has_member(h, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT, 0, 0,
-                            0x7f000003, 40002));
+                            c_c));
+    aoc_connection_destroy(&c_d);
+    aoc_connection_destroy(&c_c);
 
     alg_destroy_instance(&h);
 }
@@ -385,8 +405,11 @@ TEST_C(tracking, null_safety) {
                                0));
     CHECK_C(!alg_completed_any(NULL, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT,
                                0));
+    const aoc_connection_t *c = aoc_connection_create_ip("127.0.0.1", 40000);
+    CHECK_C(c != NULL);
     CHECK_C(!alg_has_member(NULL, eAEL_ORIGIN_AUL, 7, eAEL_EVENT_CLI_CONNECT, 0,
-                            0, 0x7f000001, 40000));
+                            0, c));
+    aoc_connection_destroy(&c);
 
     alg_destroy_instance(&h);
     CHECK_C(h == NULL);

@@ -5,11 +5,11 @@
  * @brief ALG UDP loopback correctness test: two AEL senders deliver connect
  *        and checkpoint datagrams over 127.0.0.1 to a local rx socket;
  *        alg_process_all drains them and the group counters reflect every
- *        sender. Also limit testing on the public API: malformed, truncated,
- *        and oversized datagrams are skipped without corrupting tracking,
- *        and member and group floods grow the internal arrays without
- *        breaking the counters.
- * @version 0.2
+ *        sender. Also limit testing on the public API: truncated and
+ *        oversized datagrams are skipped without corrupting tracking, and
+ *        member and group floods grow the internal arrays without breaking
+ *        the counters.
+ * @version 0.4
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
  *
@@ -130,10 +130,10 @@ TEST_C(loopback, udp_roundtrip) {
     ael_destroy_instance(&rx);
 }
 
-// Limit testing on the wire: truncated, garbage, and oversized datagrams
-// must be rejected by AEL and skipped by alg_process_all without creating
-// groups or corrupting tracking; a valid connect after the garbage is still
-// processed and counted.
+// Limit testing on the wire: truncated and oversized datagrams must be
+// rejected by AEL and skipped by alg_process_all without creating groups or
+// corrupting tracking; a valid connect after the garbage is still processed
+// and counted.
 TEST_C(loopback, garbage_datagrams) {
     uint16_t port = random_udp_port();
     CHECK_C(port != 0);
@@ -148,8 +148,7 @@ TEST_C(loopback, garbage_datagrams) {
         return;
     }
 
-    // A raw peer: datagrams no valid AEL packet could produce. The size
-    // fields of all three are garbage-large, so AEL rejects them on size.
+    // A raw peer: datagrams no valid AEL packet could produce
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     CHECK_C(fd >= 0);
     if (fd < 0) {
@@ -162,14 +161,10 @@ TEST_C(loopback, garbage_datagrams) {
     dst.sin_port = htons(port);
     dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
+    // Truncated and oversized: both fail the single rx_bytes != 128 check,
+    // so one case per direction is enough
     char tiny[] = "junk";
     CHECK_C(sendto(fd, tiny, sizeof(tiny), 0, (struct sockaddr *) &dst,
-                   sizeof(dst)) > 0);
-    char garbage[512];
-    for (size_t i = 0; i < sizeof(garbage); i++) {
-        garbage[i] = (char) (i * 7 + 1);
-    }
-    CHECK_C(sendto(fd, garbage, sizeof(garbage), 0, (struct sockaddr *) &dst,
                    sizeof(dst)) > 0);
     static char huge[65500]; // UDP maximum datagram payload
     for (size_t i = 0; i < sizeof(huge); i++) {
@@ -208,9 +203,7 @@ TEST_C(loopback, garbage_datagrams) {
 // the array's initial capacity grows it without breaking the counters, and
 // a re-send flood is deduplicated (counts never advance twice for a member).
 TEST_C(loopback, member_flood) {
-    enum {
-        N_MEMBERS = 128
-    };
+    const size_t n_members = 128;
     uint16_t port = random_udp_port();
     CHECK_C(port != 0);
     if (port == 0) {
@@ -218,30 +211,31 @@ TEST_C(loopback, member_flood) {
     }
 
     ael_hndl *rx = ael_create_instance(eAEL_ORIGIN_HOST, 0, 0, 0, port, 0);
-    ael_hndl *tx[N_MEMBERS] = {0};
+    ael_hndl *tx[n_members];
+    memset(tx, 0, sizeof(tx));
     CHECK_C(rx != NULL);
     bool ok = rx != NULL;
-    for (size_t i = 0; ok && i < N_MEMBERS; i++) {
-        tx[i] = loopback_sender(i, 9, N_MEMBERS, port);
+    for (size_t i = 0; ok && i < n_members; i++) {
+        tx[i] = loopback_sender(i, 9, n_members, port);
         ok = tx[i] != NULL;
     }
     if (!ok) {
-        for (size_t i = 0; i < N_MEMBERS; i++) {
+        for (size_t i = 0; i < n_members; i++) {
             ael_destroy_instance(&tx[i]);
         }
         ael_destroy_instance(&rx);
         return;
     }
 
-    for (size_t i = 0; i < N_MEMBERS; i++) {
+    for (size_t i = 0; i < n_members; i++) {
         CHECK_EQUAL_C_INT(eAEL_OK, ael_send_connect(tx[i], NULL));
     }
 
     alg_hndl *alg = alg_create_instance();
     CHECK_C(alg != NULL);
     if (alg) {
-        CHECK_EQUAL_C_LONG(N_MEMBERS, alg_process_all(alg, rx));
-        CHECK_EQUAL_C_ULONG(N_MEMBERS,
+        CHECK_EQUAL_C_LONG(n_members, alg_process_all(alg, rx));
+        CHECK_EQUAL_C_ULONG(n_members,
                             alg_completed(alg, eAEL_ORIGIN_AUL, 9,
                                           eAEL_EVENT_CLI_CONNECT, 0));
         CHECK_C(alg_completed_all(alg, eAEL_ORIGIN_AUL, 9,
@@ -249,18 +243,18 @@ TEST_C(loopback, member_flood) {
 
         // Re-send flood: every member is already tracked, so the counters
         // do not advance
-        for (size_t i = 0; i < N_MEMBERS; i++) {
+        for (size_t i = 0; i < n_members; i++) {
             CHECK_EQUAL_C_INT(eAEL_OK, ael_send_connect(tx[i], NULL));
         }
-        CHECK_EQUAL_C_LONG(N_MEMBERS, alg_process_all(alg, rx));
-        CHECK_EQUAL_C_ULONG(N_MEMBERS,
+        CHECK_EQUAL_C_LONG(n_members, alg_process_all(alg, rx));
+        CHECK_EQUAL_C_ULONG(n_members,
                             alg_completed(alg, eAEL_ORIGIN_AUL, 9,
                                           eAEL_EVENT_CLI_CONNECT, 0));
 
         alg_destroy_instance(&alg);
     }
 
-    for (size_t i = 0; i < N_MEMBERS; i++) {
+    for (size_t i = 0; i < n_members; i++) {
         ael_destroy_instance(&tx[i]);
     }
     ael_destroy_instance(&rx);
@@ -270,9 +264,7 @@ TEST_C(loopback, member_flood) {
 // group array without breaking lookups; every group still learns its size
 // and tracks its member, and a second drain finds nothing pending.
 TEST_C(loopback, group_flood) {
-    enum {
-        N_GROUPS = 100
-    };
+    const size_t n_groups = 100;
     uint16_t port = random_udp_port();
     CHECK_C(port != 0);
     if (port == 0) {
@@ -280,30 +272,31 @@ TEST_C(loopback, group_flood) {
     }
 
     ael_hndl *rx = ael_create_instance(eAEL_ORIGIN_HOST, 0, 0, 0, port, 0);
-    ael_hndl *tx[N_GROUPS] = {0};
+    ael_hndl *tx[n_groups];
+    memset(tx, 0, sizeof(tx));
     CHECK_C(rx != NULL);
     bool ok = rx != NULL;
-    for (size_t i = 0; ok && i < N_GROUPS; i++) {
+    for (size_t i = 0; ok && i < n_groups; i++) {
         tx[i] = loopback_sender(0, 1000 + i, 1, port);
         ok = tx[i] != NULL;
     }
     if (!ok) {
-        for (size_t i = 0; i < N_GROUPS; i++) {
+        for (size_t i = 0; i < n_groups; i++) {
             ael_destroy_instance(&tx[i]);
         }
         ael_destroy_instance(&rx);
         return;
     }
 
-    for (size_t i = 0; i < N_GROUPS; i++) {
+    for (size_t i = 0; i < n_groups; i++) {
         CHECK_EQUAL_C_INT(eAEL_OK, ael_send_connect(tx[i], NULL));
     }
 
     alg_hndl *alg = alg_create_instance();
     CHECK_C(alg != NULL);
     if (alg) {
-        CHECK_EQUAL_C_LONG(N_GROUPS, alg_process_all(alg, rx));
-        CHECK_EQUAL_C_ULONG(N_GROUPS, alg_n_groups(alg));
+        CHECK_EQUAL_C_LONG(n_groups, alg_process_all(alg, rx));
+        CHECK_EQUAL_C_ULONG(n_groups, alg_n_groups(alg));
         CHECK_EQUAL_C_ULONG(1, alg_group_size(alg, eAEL_ORIGIN_AUL, 1050));
         CHECK_EQUAL_C_ULONG(1, alg_completed(alg, eAEL_ORIGIN_AUL, 1050,
                                              eAEL_EVENT_CLI_CONNECT, 0));
@@ -312,7 +305,7 @@ TEST_C(loopback, group_flood) {
         alg_destroy_instance(&alg);
     }
 
-    for (size_t i = 0; i < N_GROUPS; i++) {
+    for (size_t i = 0; i < n_groups; i++) {
         ael_destroy_instance(&tx[i]);
     }
     ael_destroy_instance(&rx);

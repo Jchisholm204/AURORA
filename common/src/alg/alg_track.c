@@ -6,7 +6,7 @@
  * @author Claude Fable 5.2 (claude-fable-5-2) Claude Code
  * @author Qwen4-35B-A3B-GGUF OpenCode Free
  * @brief AURORA Log Grouper group and event tracking internals
- * @version 0.2
+ * @version 0.3
  * @date Created: 2026-12-12
  * @modified Last Modified: 2026-12-12
  *
@@ -23,20 +23,11 @@
 #include <string.h>
 
 /**
- * @brief Whether an event is a client lifecycle event
- *        (connect, failure, or disconnect); these are unkeyed per group
- */
-bool _alg_event_is_lifecycle(eAEL_event event) {
-    return event == eAEL_EVENT_CLI_CONNECT || event == eAEL_EVENT_CLI_FAILURE ||
-           event == eAEL_EVENT_CLI_DISCONNECT;
-}
-
-/**
  * @brief Tracker key for an event: lifecycle events use one key per group,
  *        all others are counted per payload id_version
  */
 static int64_t _alg_event_key(eAEL_event event, int64_t id_version) {
-    return _alg_event_is_lifecycle(event) ? 0 : id_version;
+    return ALG_EVENT_IS_LIFECYCLE(event) ? 0 : id_version;
 }
 
 /**

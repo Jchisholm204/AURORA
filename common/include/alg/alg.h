@@ -6,7 +6,7 @@
  * @author Claude Fable 5.2 (claude-fable-5-2) Claude Code
  * @author Qwen4-35B-A3B-GGUF OpenCode Free
  * @brief AURORA Log Grouper interface
- * @version 0.4
+ * @version 0.6
  * @date Created: 2026-12-11
  * @modified Last Modified: 2026-12-12
  *
@@ -48,6 +48,7 @@
 #define _ALG_H_
 
 #include "ael/ael.h"
+#include "aoc/aoc_connection.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -58,6 +59,12 @@
 #ifndef ALG_MAX_TRACKERS
 #define ALG_MAX_TRACKERS 4096
 #endif
+
+// True for client lifecycle events (connect, failure, disconnect). ALG
+// tracks these unkeyed, one per group; consumers can filter on the same set.
+#define ALG_EVENT_IS_LIFECYCLE(event)                                          \
+    ((event) == eAEL_EVENT_CLI_CONNECT || (event) == eAEL_EVENT_CLI_FAILURE || \
+     (event) == eAEL_EVENT_CLI_DISCONNECT)
 
 #ifdef ALG_INTERNAL
 
@@ -193,8 +200,8 @@ extern bool alg_completed_any(alg_hndl *pHndl, eAEL_origin origin,
 /**
  * @brief Whether a specific member already completed a group event.
  *
- * A member is identified by rank and sending endpoint (IP and port), the same
- * identity the counters use. Lifecycle events ignore payload_id; a negative
+ * A member is identified by rank and sending connection, the same identity
+ * the counters use. Lifecycle events ignore payload_id; a negative
  * payload_id resolves to the latest recorded payload id_version.
  *
  * @param pHndl ALG handle
@@ -203,15 +210,14 @@ extern bool alg_completed_any(alg_hndl *pHndl, eAEL_origin origin,
  * @param event_type Event code
  * @param payload_id Payload id_version, or negative for the latest recorded
  * @param rank Member rank
- * @param ip Member sending IP
- * @param port Member sending port
+ * @param pMember Member sending connection
  * @return true when the member is recorded for the event, false on NULL
- *         handle, unknown group, or missing event
+ *         handle or member, unknown group, or missing event
  */
 extern bool alg_has_member(alg_hndl *pHndl, eAEL_origin origin,
                            uint64_t group_id, eAEL_event event_type,
-                           int64_t payload_id, uint64_t rank, uint32_t ip,
-                           uint16_t port);
+                           int64_t payload_id, uint64_t rank,
+                           const aoc_connection_t *pMember);
 
 /**
  * @brief Process every pending AEL message, updating group counters.
@@ -242,7 +248,6 @@ extern eAEL_error alg_process_msg(alg_hndl *pHndl, ael_message_t *pMessage);
 #ifdef ALG_INTERNAL
 
 /* Internal helpers shared by the ALG sources (alg.c, alg_track.c) */
-bool _alg_event_is_lifecycle(eAEL_event event);
 struct alg_group *_alg_lookup_group(const alg_hndl *pHndl, eAEL_origin origin,
                                     uint64_t group_id);
 struct alg_tracker *_alg_lookup_tracker(const struct alg_group *pGroup,
