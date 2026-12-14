@@ -246,44 +246,67 @@ int AUL_Init(const aul_configuration_t *pCFG) {
         .timeout_ms = 15000,
         .opt_server_ip = NULL,
     };
-    switch (pCFG->connection_mode) {
-    default:
-        /* fallthrough */
-    case eAULCModeAuto:
-        log_trace("Automatic Connection Enabled");
-        /* fallthrough */
-    case eAULCModeHostName:
-        // Find BF through hostname search
-        // Returns NULL on Failure or if Hostname is NULL
-        ads_conf.opt_server_ip = find_host_name_ip(pCFG->opt_hostname);
-        ads_data_rx = NULL;
-        // Check to see if a valid IP was returned
-        if (ads_conf.opt_server_ip) {
-            // Request an exchange with the IP(opt_hostname)
+    if (pCFG->opt_toml_config) {
+        // The TOML file owns the connection: a pinned engine (ip or
+        // hostname, already resolved to IPv4 by AOC) or mDNS discovery.
+        // A NULL opt_server_ip selects dynamic discovery inside ADS.
+        const aoc_connection_t *are = aoc_get_are(_aul_ctx.pConfig);
+        const bool auto_discover = aoc_get_auto_discovery(_aul_ctx.pConfig);
+        if (are) {
+            // ads_conf takes a mutable char*; AOC's stored IP is read-only
+            ads_conf.opt_server_ip = (char *) are->ip;
+            ads_data_rx = ads_request_exchange(&ads_conf, &ads_data_tx);
+            if (!ads_data_rx && auto_discover) {
+                log_warn("Pinned Remote Engine unreachable, "
+                         "falling back to discovery");
+                ads_conf.opt_server_ip = NULL;
+                ads_data_rx = ads_request_exchange(&ads_conf, &ads_data_tx);
+            }
+        } else if (auto_discover) {
             ads_data_rx = ads_request_exchange(&ads_conf, &ads_data_tx);
         } else {
-            log_warn("IP Lookup Failed");
+            log_error("No Remote Engine pinned and auto discovery disabled");
         }
-        if (ads_data_rx || pCFG->connection_mode == eAULCModeHostName) {
-            break;
+    } else {
+        switch (pCFG->connection_mode) {
+        default:
+            /* fallthrough */
+        case eAULCModeAuto:
+            log_trace("Automatic Connection Enabled");
+            /* fallthrough */
+        case eAULCModeHostName:
+            // Find BF through hostname search
+            // Returns NULL on Failure or if Hostname is NULL
+            ads_conf.opt_server_ip = find_host_name_ip(pCFG->opt_hostname);
+            ads_data_rx = NULL;
+            // Check to see if a valid IP was returned
+            if (ads_conf.opt_server_ip) {
+                // Request an exchange with the IP(opt_hostname)
+                ads_data_rx = ads_request_exchange(&ads_conf, &ads_data_tx);
+            } else {
+                log_warn("IP Lookup Failed");
+            }
+            if (ads_data_rx || pCFG->connection_mode == eAULCModeHostName) {
+                break;
+            }
+            log_warn("Connection to Hostname Failed");
+            /* fallthrough */
+        case eAULCModeLocalHost:
+            ads_conf.opt_server_ip = "127.0.0.1";
+            ads_data_rx = ads_request_exchange(&ads_conf, &ads_data_tx);
+            if (ads_data_rx || pCFG->connection_mode == eAULCModeLocalHost) {
+                break;
+            }
+            log_warn("Connection to LocalHost Failed");
+            /* fallthrough */
+        case eAULCModeTargetIP:
+            ads_conf.opt_server_ip = pCFG->opt_ip;
+            ads_data_rx = ads_request_exchange(&ads_conf, &ads_data_tx);
+            if (ads_data_rx || pCFG->connection_mode == eAULCModeTargetIP) {
+                break;
+            }
+            log_warn("Connection to Target Server Failed");
         }
-        log_warn("Connection to Hostname Failed");
-        /* fallthrough */
-    case eAULCModeLocalHost:
-        ads_conf.opt_server_ip = "127.0.0.1";
-        ads_data_rx = ads_request_exchange(&ads_conf, &ads_data_tx);
-        if (ads_data_rx || pCFG->connection_mode == eAULCModeLocalHost) {
-            break;
-        }
-        log_warn("Connection to LocalHost Failed");
-        /* fallthrough */
-    case eAULCModeTargetIP:
-        ads_conf.opt_server_ip = pCFG->opt_ip;
-        ads_data_rx = ads_request_exchange(&ads_conf, &ads_data_tx);
-        if (ads_data_rx || pCFG->connection_mode == eAULCModeTargetIP) {
-            break;
-        }
-        log_warn("Connection to Target Server Failed");
     }
 
     if (!ads_data_rx) {
