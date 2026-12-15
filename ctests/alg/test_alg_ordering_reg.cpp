@@ -5,7 +5,7 @@
  * @brief C++ registration TU for the ALG arrival-order C tests (see
  *        test_alg_tracking_reg.cpp for why the TEST_C bodies need this TU).
  *        The ordering group has no state, so no setup/teardown wrappers.
- * @version 0.1
+ * @version 0.2
  * @date Created: 2026-12-15
  * @modified Last Modified: 2026-12-15
  *
@@ -29,3 +29,5 @@ TEST_C_WRAPPER(ordering, relaunch_to_completion_permutations)
 TEST_C_WRAPPER(ordering, full_run_interleaved)
 TEST_C_WRAPPER(ordering, relaunch_interleaved)
 TEST_C_WRAPPER(ordering, relaunch_to_completion_interleaved)
+TEST_C_WRAPPER(ordering, fiw_timeout_permutations)
+TEST_C_WRAPPER(ordering, fiw_timeout_interleaved)

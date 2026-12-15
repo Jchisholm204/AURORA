@@ -10,8 +10,11 @@
  *        crash), delivers them in many seeded random orders (optionally
  *        with duplicates), and checks the final group state. Failures report
  *        the permutation seed and the first condition that did not hold, so
- *        a failing order can be replayed.
- * @version 0.1
+ *        a failing order can be replayed. Payloads follow the AEL payload
+ *        initializers: connect and disconnect carry (group ID, group size),
+ *        failure carries (exit code, group size), and the FIW is its own
+ *        FAIL group of size 1 (utilities/fiw on fiw-poc).
+ * @version 0.2
  * @date Created: 2026-12-15
  * @modified Last Modified: 2026-12-15
  *
@@ -52,6 +55,10 @@
 #define ORD_ARE_PORT(launch, rank)                                             \
     ((uint16_t) (50000 + 1000 * (launch) + (rank)))
 #define ORD_FIW_PORT 45000
+
+// The FIW's own group size and the exit code its failure event reports
+#define ORD_FIW_SIZE 1
+#define ORD_FIW_EXIT_CODE 1
 
 static const int64_t ord_versions[] = {200, 400, 600};
 #define ORD_N_VERSIONS (sizeof(ord_versions) / sizeof(ord_versions[0]))
@@ -107,11 +114,12 @@ static void ord_add_launch(ord_list_t *pList, const ord_launch_t *pL) {
         uint16_t aul = ORD_AUL_PORT(pL->launch, r);
         uint16_t are = ORD_ARE_PORT(pL->launch, r);
 
+        // Connect and disconnect payloads: (group ID, group size)
         ord_add(pList, eAEL_ORIGIN_AUL, r, ORD_HOST_IP, aul,
-                eAEL_EVENT_CLI_CONNECT, 0, ORD_RANKS);
+                eAEL_EVENT_CLI_CONNECT, ORD_GID, ORD_RANKS);
         // Every ARE instance reports rank 0; the endpoint tells them apart
         ord_add(pList, eAEL_ORIGIN_ARE, 0, ORD_BF_IP, are,
-                eAEL_EVENT_CLI_CONNECT, 0, ORD_RANKS);
+                eAEL_EVENT_CLI_CONNECT, ORD_GID, ORD_RANKS);
 
         for (int64_t region = 0; region < ORD_N_REGIONS; region++) {
             ord_add(pList, eAEL_ORIGIN_AUL, r, ORD_HOST_IP, aul,
@@ -139,20 +147,26 @@ static void ord_add_launch(ord_list_t *pList, const ord_launch_t *pL) {
 
         if (pL->disconnect) {
             ord_add(pList, eAEL_ORIGIN_AUL, r, ORD_HOST_IP, aul,
-                    eAEL_EVENT_CLI_DISCONNECT, 0, 0);
+                    eAEL_EVENT_CLI_DISCONNECT, ORD_GID, ORD_RANKS);
             ord_add(pList, eAEL_ORIGIN_ARE, 0, ORD_BF_IP, are,
-                    eAEL_EVENT_CLI_DISCONNECT, 0, 0);
+                    eAEL_EVENT_CLI_DISCONNECT, ORD_GID, ORD_RANKS);
         }
     }
 }
 
-// The failure injection wrapper: connects before the job starts, then reports
-// the failure it injects
-static void ord_add_fiw(ord_list_t *pList) {
+// The failure injection wrapper (fiw_injection_wait): connects before the job
+// starts, then either reports the failure it injects or, when the watched
+// event never arrives before its timeout, disconnects without crashing
+static void ord_add_fiw(ord_list_t *pList, bool fired) {
     ord_add(pList, eAEL_ORIGIN_FAIL, 0, ORD_HOST_IP, ORD_FIW_PORT,
-            eAEL_EVENT_CLI_CONNECT, 0, 1);
-    ord_add(pList, eAEL_ORIGIN_FAIL, 0, ORD_HOST_IP, ORD_FIW_PORT,
-            eAEL_EVENT_CLI_FAILURE, 0, 1);
+            eAEL_EVENT_CLI_CONNECT, ORD_GID, ORD_FIW_SIZE);
+    if (fired) {
+        ord_add(pList, eAEL_ORIGIN_FAIL, 0, ORD_HOST_IP, ORD_FIW_PORT,
+                eAEL_EVENT_CLI_FAILURE, ORD_FIW_EXIT_CODE, ORD_FIW_SIZE);
+    } else {
+        ord_add(pList, eAEL_ORIGIN_FAIL, 0, ORD_HOST_IP, ORD_FIW_PORT,
+                eAEL_EVENT_CLI_DISCONNECT, ORD_GID, ORD_FIW_SIZE);
+    }
 }
 
 // xorshift64*: small, deterministic, identical on every platform
@@ -394,7 +408,7 @@ static void ord_relaunch_perms(const ord_launch_t *pFirst,
     for (uint64_t p = 0; p < ORD_N_PERMS; p++) {
         uint64_t state = ord_seed(p);
         list.n = 0;
-        ord_add_fiw(&list);
+        ord_add_fiw(&list, true);
         ord_add_launch(&list, pFirst);
         size_t boundary = list.n;
         ord_add_launch(&list, pSecond);
@@ -564,7 +578,7 @@ TEST_C(ordering, events_before_size_known) {
 
     list.n = 0;
     ord_add(&list, eAEL_ORIGIN_AUL, 2, ORD_HOST_IP, ORD_AUL_PORT(0, 2),
-            eAEL_EVENT_CLI_CONNECT, 0, ORD_RANKS);
+            eAEL_EVENT_CLI_CONNECT, ORD_GID, ORD_RANKS);
     CHECK_C(ord_process(h, &list, why, sizeof(why)));
 
     CHECK_EQUAL_C_ULONG(ORD_RANKS, alg_group_size(h, eAEL_ORIGIN_AUL, ORD_GID));
@@ -602,14 +616,14 @@ TEST_C(ordering, late_connect_after_disconnect) {
     list.n = 0;
     for (uint64_t r = 0; r < 3; r++) {
         ord_add(&list, eAEL_ORIGIN_AUL, r, ORD_HOST_IP, ORD_AUL_PORT(0, r),
-                eAEL_EVENT_CLI_CONNECT, 0, ORD_RANKS);
+                eAEL_EVENT_CLI_CONNECT, ORD_GID, ORD_RANKS);
     }
     ord_add(&list, eAEL_ORIGIN_AUL, 0, ORD_HOST_IP, ORD_AUL_PORT(0, 0),
             eAEL_EVENT_CHECKPOINT_END, 200, 0);
     ord_add(&list, eAEL_ORIGIN_AUL, 0, ORD_HOST_IP, ORD_AUL_PORT(0, 0),
-            eAEL_EVENT_CLI_DISCONNECT, 0, 0);
+            eAEL_EVENT_CLI_DISCONNECT, ORD_GID, ORD_RANKS);
     ord_add(&list, eAEL_ORIGIN_AUL, 3, ORD_HOST_IP, ORD_AUL_PORT(0, 3),
-            eAEL_EVENT_CLI_CONNECT, 0, ORD_RANKS);
+            eAEL_EVENT_CLI_CONNECT, ORD_GID, ORD_RANKS);
     char why[200] = {0};
     CHECK_C(ord_process(h, &list, why, sizeof(why)));
 
@@ -643,7 +657,7 @@ TEST_C(ordering, relaunch_event_before_connect) {
     list.n = 0;
     for (uint64_t r = 0; r < ORD_RANKS; r++) {
         ord_add(&list, eAEL_ORIGIN_AUL, r, ORD_HOST_IP, ORD_AUL_PORT(0, r),
-                eAEL_EVENT_CLI_CONNECT, 0, ORD_RANKS);
+                eAEL_EVENT_CLI_CONNECT, ORD_GID, ORD_RANKS);
         ord_add(&list, eAEL_ORIGIN_AUL, r, ORD_HOST_IP, ORD_AUL_PORT(0, r),
                 eAEL_EVENT_CHECKPOINT_END, 200, 0);
     }
@@ -652,7 +666,7 @@ TEST_C(ordering, relaunch_event_before_connect) {
             eAEL_EVENT_RESTORE_END, 200, 0);
     for (uint64_t r = 0; r < ORD_RANKS; r++) {
         ord_add(&list, eAEL_ORIGIN_AUL, r, ORD_HOST_IP, ORD_AUL_PORT(1, r),
-                eAEL_EVENT_CLI_CONNECT, 0, ORD_RANKS);
+                eAEL_EVENT_CLI_CONNECT, ORD_GID, ORD_RANKS);
     }
     for (uint64_t r = 0; r < ORD_RANKS; r++) {
         if (r != 1) {
@@ -755,4 +769,83 @@ TEST_C(ordering, relaunch_to_completion_interleaved) {
                                    .restore = 200,
                                    .disconnect = true};
     ord_relaunch_perms(&crashed, &relaunch, ORD_INTERLEAVE);
+}
+
+/* ---------------------------------------------------------------------------
+ * Tests: the FIW gives up (timeout, no crash)
+ * ------------------------------------------------------------------------- */
+
+// A launch that never reaches the watched checkpoint, so the FIW times out:
+// it sends connect then disconnect and no failure. The harness must see the
+// FIW group end without a failure and record the run as no_crash, and the
+// job's own groups must be unaffected.
+static void ord_fiw_timeout_perms(ord_mode_t mode) {
+    static ord_list_t list;
+    const ord_launch_t launch = {.launch = 0,
+                                 .first_ckpt = 0,
+                                 .n_ckpts = 0,
+                                 .restore = -1,
+                                 .disconnect = false};
+    size_t failures = 0;
+    char first[256] = {0};
+
+    for (uint64_t p = 0; p < ORD_N_PERMS; p++) {
+        uint64_t state = ord_seed(p);
+        list.n = 0;
+        ord_add_fiw(&list, false);
+        ord_add_launch(&list, &launch);
+        ord_reorder(&list, 0, list.n, mode, &state);
+
+        alg_hndl *h = alg_create_instance();
+        CHECK_C(h != NULL);
+        if (!h) {
+            return;
+        }
+        char why[200] = {0};
+        bool ok = ord_process(h, &list, why, sizeof(why)) &&
+                  ord_check_launch(h, &launch, why, sizeof(why));
+        if (ok && alg_group_size(h, eAEL_ORIGIN_FAIL, ORD_GID) !=
+                      ORD_FIW_SIZE) {
+            snprintf(why, sizeof(why), "FAIL group size %zu, expected %d",
+                     alg_group_size(h, eAEL_ORIGIN_FAIL, ORD_GID),
+                     ORD_FIW_SIZE);
+            ok = false;
+        }
+        if (ok && !alg_completed_all(h, eAEL_ORIGIN_FAIL, ORD_GID,
+                                     eAEL_EVENT_CLI_DISCONNECT, 0)) {
+            snprintf(why, sizeof(why), "FAIL CLI_DISCONNECT not complete");
+            ok = false;
+        }
+        if (ok && alg_completed_any(h, eAEL_ORIGIN_FAIL, ORD_GID,
+                                    eAEL_EVENT_CLI_FAILURE, 0)) {
+            snprintf(why, sizeof(why), "FAIL CLI_FAILURE seen on a timeout");
+            ok = false;
+        }
+        if (ok && alg_n_groups(h) != 3) {
+            snprintf(why, sizeof(why), "%zu groups, expected 3",
+                     alg_n_groups(h));
+            ok = false;
+        }
+        alg_destroy_instance(&h);
+
+        if (!ok && failures++ == 0) {
+            snprintf(first, sizeof(first), "perm %llu: %s",
+                     (unsigned long long) p, why);
+        }
+    }
+
+    char msg[400];
+    snprintf(msg, sizeof(msg), "%zu of %d arrival orders failed; first %s",
+             failures, ORD_N_PERMS, first);
+    CHECK_EQUAL_C_ULONG_TEXT(0, failures, msg);
+}
+
+// Any order: the FIW's disconnect can overtake its own connect
+TEST_C(ordering, fiw_timeout_permutations) {
+    ord_fiw_timeout_perms(ORD_SHUFFLE);
+}
+
+// The FIW's connect always arrives before its own disconnect
+TEST_C(ordering, fiw_timeout_interleaved) {
+    ord_fiw_timeout_perms(ORD_INTERLEAVE);
 }
