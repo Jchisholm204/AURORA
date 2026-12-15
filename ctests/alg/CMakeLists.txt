@@ -43,11 +43,15 @@ foreach(_body IN LISTS alg_body_files)
     # source endpoint has no public setter), so it builds with the AEL
     # internal layout visible, and with ALG_INTERNAL to see the compile-time
     # tracker cap the test exercises — the same first-party allowance the
-    # ael_listener build makes. The loopback surface receives over real
-    # sockets and stays on the public API only.
+    # ael_listener build makes. The ordering surface also synthesizes
+    # received messages, so it needs AEL_INTERNAL only. The loopback surface
+    # receives over real sockets and stays on the public API only.
     if("${surface}" STREQUAL "tracking")
         target_compile_definitions(alg_test_${surface}
             PRIVATE AEL_INTERNAL ALG_INTERNAL)
+    elseif("${surface}" STREQUAL "ordering")
+        target_compile_definitions(alg_test_${surface}
+            PRIVATE AEL_INTERNAL)
     endif()
 
     # Discovery: after each build, run the binary's -ll listing and write it
